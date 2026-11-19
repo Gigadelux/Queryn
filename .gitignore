@@ -25,3 +25,6 @@ app/data/pricing_cache.json
 temp/
 app/data/hub_catalog.json
 app/data/.hf_cache/
+
+# try/: local Qdrant created by populate_qdrant.py
+try/data/qdrant_local/

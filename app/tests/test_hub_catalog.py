@@ -246,3 +246,52 @@ def test_date_filters_accept_epoch_and_iso():
     assert fmt_date(0) == "1 Jan 1970, 00:00 UTC"
     assert fmt_date("2026-08-30T20:45:22+00:00") == "30 Aug 2026, 20:45 UTC"
     assert fmt_ago(0).endswith("years ago")
+
+
+# ---- deprecated tag -----------------------------------------------------------
+
+def test_deprecated_models_rule():
+    from core.models import AdapterInfo
+
+    def info(src, tgt):
+        return AdapterInfo(pair_id=f"{src}_to_{tgt}", source_model=src, target_model=tgt,
+                           in_dim=1, out_dim=1, architecture="linear", best_test_cos=0.9)
+
+    live = {"openai/text-embedding-3-small", "baai/bge-m3"}
+    assert catalog.deprecated_models(info("te3-small", "bge-m3"), live) == []
+    assert catalog.deprecated_models(info("te3-small", "nemotron-1b-free"), live) == ["nemotron-1b-free"]
+    assert catalog.deprecated_models(info("ada-002", "me5-large"), live) == ["ada-002", "me5-large"]
+    # local model: never deprecated; unknown list (offline): nothing flagged
+    assert catalog.deprecated_models(info("fastembed-bge-small", "bge-m3"), live) == []
+    assert catalog.deprecated_models(info("ada-002", "me5-large"), set()) == []
+    # either alias counts (nemotron has a ':free' id too)
+    assert catalog.deprecated_models(info("nemotron-1b-free", "bge-m3"),
+                                     live | {"nvidia/llama-nemotron-embed-vl-1b-v2:free"}) == []
+
+
+def test_adapters_page_tags_deprecated_with_explanation(hub, pricing_cache):
+    """Fixture model list has te3-small, ada-002, bge-m3, qwen3-8b, pplx, but not
+    multilingual-e5-large and not the old nemotron-vl → pairs using those are tagged."""
+    from fastapi.testclient import TestClient
+
+    from main import create_app
+
+    hub.repos[NS + "ada-002_to_me5-large"] = ("revM", cfg_for("ada-002_to_me5-large"))
+    hub_catalog.snapshot(force=True)
+    with TestClient(create_app(start_runner=False)) as client:
+        html = client.get("/adapters").text
+    row = html.split('data-q="ada-002_to_me5-large')[1].split("</tr>")[0]
+    assert "badge-deprecated" in row and "OpenRouter no longer lists me5-large" in row
+    assert "This adapter still works" in row and "deprecated" in row.split('"')[0]  # searchable
+    ok = html.split('data-q="ada-002_to_bge-m3')[1].split("</tr>")[0]
+    assert "badge-deprecated" not in ok
+
+
+def test_no_deprecated_tags_when_model_list_unknown(hub):
+    from fastapi.testclient import TestClient
+
+    from main import create_app
+
+    with TestClient(create_app(start_runner=False)) as client:
+        assert "badge-deprecated" not in client.get("/adapters").text
+

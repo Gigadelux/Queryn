@@ -56,6 +56,13 @@ def run(provider_id: str, model_id: str, connection_id: str) -> dict:
     try:
         result, report = drift.run(p, model_id, c)
     except Exception as exc:  # noqa: BLE001 — shown to the user verbatim
+        from services.connectors import translate_conn as tc
+
+        if tc.is_collection_limit(exc):
+            return {"error": f"{c.nickname} is at its collection limit, so the footprint "
+                             f"collection {drift.collection_for(model_id)} can't be created. "
+                             "Free a collection there, or save footprints in another vector "
+                             "store. Your provider was already called, so this run was billed."}
         return {"error": f"Drift test failed: {exc}"}
     worst = []
     if report:

@@ -22,6 +22,13 @@ from core.connectors.base import CollectionInfo, VectorBatch
 from services.connectors.openrouter_conn import EmbedResult, ProviderUnavailable
 
 
+# The exact error a Weaviate Cloud sandbox returns for a second collection.
+COLLECTION_LIMIT_429 = (
+    "Collection may not have been created properly.! Unexpected status code: 429, with "
+    "response body: {'errorCode': 'USAGE_LIMIT_EXCEEDED', 'limit': 'collections', "
+    "'message': 'collections count limit of 1 reached for this instance.', 'value': 1}.")
+
+
 class Outage(ConnectionError):
     """Simulated transient network failure."""
 
@@ -35,6 +42,7 @@ class FakeVectorStore:
         self.fail_next = 0          # next N calls raise Outage
         self.fail_on: set[str] = set()   # only fail these methods (empty = any)
         self.calls: list[str] = []
+        self.max_collections: int | None = None   # simulate a plan's collection quota
 
     def _maybe_fail(self, what: str) -> None:
         self.calls.append(what)
@@ -104,6 +112,9 @@ class FakeVectorStore:
         self._maybe_fail("ensure")
         if name in self.colls and self.dims.get(name) not in (None, dim):
             raise ValueError("dim mismatch")
+        if (name not in self.colls and self.max_collections is not None
+                and len(self.colls) >= self.max_collections):
+            raise RuntimeError(COLLECTION_LIMIT_429)
         self.colls.setdefault(name, {})
         self.dims[name] = dim
 

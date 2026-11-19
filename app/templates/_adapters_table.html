@@ -1,13 +1,13 @@
 <tbody id="adapters-body">
   {% if saved or error %}
-  <tr><td colspan="9">
+  <tr><td colspan="8">
     {% if saved %}<p class="alert alert-ok flush">{{ saved }}</p>{% endif %}
     {% if error %}<p class="alert alert-err flush">{{ error }}</p>{% endif %}
   </td></tr>
   {% endif %}
   {% for a in adapters %}
   <tr class="{{ 'row-installed' if a.installed }}"
-      data-q="{{ (a.pair_id ~ ' ' ~ a.source ~ ' ' ~ a.target ~ ' ' ~ (a.source_id or '') ~ ' ' ~ (a.target_id or '') ~ ' ' ~ a.arch) | lower }}"
+      data-q="{{ (a.pair_id ~ ' ' ~ a.source ~ ' ' ~ a.target ~ ' ' ~ (a.source_id or '') ~ ' ' ~ (a.target_id or '') ~ ' ' ~ a.arch ~ (' deprecated' if a.deprecated else '')) | lower }}"
       data-installed="{{ '1' if a.installed and not a.has_update else '0' }}" x-show="visible($el)">
     <td class="check-cell">
       {% if not a.installed or a.has_update %}
@@ -15,13 +15,23 @@
              aria-label="{{ 'Update' if a.has_update else 'Download' }} {{ a.pair_id }}">
       {% endif %}
     </td>
-    <td class="mono" title="{{ a.source_id or 'local model' }}">{{ a.source }}</td>
-    <td class="mono" title="{{ a.target_id or 'local model' }}">{{ a.target }}</td>
+    <td class="mono nowrap" title="{{ a.source_id or 'local model' }}">{{ a.source }}</td>
+    <td class="mono nowrap" title="{{ a.target_id or 'local model' }}">{{ a.target }}</td>
     <td class="num mono faint">{{ a.in_dim }}&rarr;{{ a.out_dim }}</td>
-    <td title="{% if a.converted_at %}converted {{ a.converted_at | date }}{% endif %}{% if a.revision %} · revision {{ a.revision }}{% endif %}"><span class="badge badge-arch-{{ a.arch }}">{{ a.arch }}</span></td>
-    <td><div class="minibar band-{{ a.band }}"><span style="width: {{ a.cos_pct }}%"></span></div></td>
-    <td class="num mono">{{ a.cos }}</td>
-    <td class="num mono faint">{{ a.size }}</td>
+    <td class="nowrap" title="{% if a.converted_at %}converted {{ a.converted_at | date }}{% endif %}{% if a.revision %} · revision {{ a.revision }}{% endif %}"><span class="badge badge-arch-{{ a.arch }}">{{ a.arch }}</span>
+      {% if a.deprecated %}
+      {% set gone = a.deprecated | join(" and ") %}
+      {% set why = "Deprecated: OpenRouter no longer lists " ~ gone ~ ". "
+                   ~ "This adapter still works: you can download it and use it to translate vectors, "
+                   ~ "because translation runs locally and doesn't call the model. "
+                   ~ "What's deprecated is the model itself: you can't create new embeddings with "
+                   ~ gone ~ " through OpenRouter anymore, so plan to move your vectors off it." %}
+      <span class="badge badge-deprecated" title="{{ why }}" tabindex="0"
+            aria-describedby="dep-{{ a.pair_id }}">deprecated <span class="q" aria-hidden="true">?</span></span>
+      <span class="sr-only" id="dep-{{ a.pair_id }}">{{ why }}</span>
+      {% endif %}</td>
+    <td class="nowrap"><span class="cos-cell"><span class="minibar band-{{ a.band }}"><span style="width: {{ a.cos_pct }}%"></span></span><span class="mono">{{ a.cos }}</span></span></td>
+    <td class="num mono faint nowrap">{{ a.size }}</td>
     <td class="num nowrap">
       {% if a.installed and a.has_update %}
         <span class="badge badge-paused" title="A newer revision ({{ a.revision }}) is on Hugging Face. Tick it and download to update.">update available</span>
@@ -38,6 +48,6 @@
   </tr>
   {% endfor %}
   <tr class="picker-empty" x-show="![...$root.querySelectorAll('tr[data-q]')].some(tr => visible(tr))" x-cloak>
-    <td colspan="9" class="empty">No adapters match. Try a model name like <span class="mono">bge</span> or <span class="mono">qwen</span>.</td>
+    <td colspan="8" class="empty">No adapters match. Try a model name like <span class="mono">bge</span> or <span class="mono">qwen</span>.</td>
   </tr>
 </tbody>

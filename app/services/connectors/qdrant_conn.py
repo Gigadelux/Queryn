@@ -38,8 +38,19 @@ class QdrantConn:
 
     def __init__(self, url: str, api_key: str | None = None, *,
                  vector_name: str | None = None, timeout: int = 60) -> None:
-        from qdrant_client import QdrantClient
+        try:
+            from qdrant_client import QdrantClient
+        except ImportError as exc:
+            import sys
 
+            raise RuntimeError(
+                "the qdrant-client package isn't installed in the Python running Queryn "
+                f"({sys.executable}). Start the engine from app/ with `uv run uvicorn main:app` "
+                "(or `uv sync` first) so it uses the app's virtualenv.") from exc
+
+        if url and url != ":memory:" and "://" not in url:
+            # bare host: Qdrant Cloud is https, anything else defaults to http
+            url = f"{'https' if 'cloud.qdrant.io' in url else 'http'}://{url}"
         if url == ":memory:":
             self._client = QdrantClient(location=":memory:")
         elif url.startswith("file://"):
@@ -185,6 +196,10 @@ class QdrantConn:
     def delete_collection(self, name: str) -> None:
         if self.exists(name):
             self._client.delete_collection(name)
+
+    def replace_collection(self, name: str, dim: int) -> None:
+        self.delete_collection(name)
+        self.ensure_collection(name, dim)
 
     def close(self) -> None:
         try:

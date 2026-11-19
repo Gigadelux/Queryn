@@ -136,3 +136,84 @@ def test_live_weaviate_roundtrip():
     finally:
         conn.delete_collection(name)
         conn.close()
+
+
+# The exact 422 a Weaviate Cloud sandbox returned for the client's default hnsw.
+_SANDBOX_422 = ("Collection may not have been created properly.! Unexpected status code: 422, "
+                "with response body: {'allowed': ['hfresh'], 'error': None, 'errorCode': "
+                "'CONFIG_NOT_ALLOWED', 'message': 'hnsw is not allowed for vector_index_type. "
+                "Allowed values: hfresh. If you have not explicitly set vectorIndexType=hnsw, your "
+                "client version is out of date — please update to the latest.', 'restriction': "
+                "'vector_index_type', 'value': 'hnsw'}.")
+
+
+def test_allowed_index_types_parsed_from_sandbox_error():
+    from services.connectors.weaviate_conn import _allowed_index_types
+
+    assert _allowed_index_types(Exception(_SANDBOX_422)) == ["hfresh"]
+    assert _allowed_index_types(Exception("some other failure")) == []
+
+
+def test_collection_creation_falls_back_to_allowed_index():
+    class OnlyHfresh(FakeWeaviateClient):
+        def __init__(self):
+            super().__init__()
+            self.attempts = []
+
+        def create(self, name, vector_config=None, **kw):
+            index = vector_config._to_dict()["vectorIndexType"]
+            self.attempts.append(index)
+            if index != "hfresh":
+                raise RuntimeError(_SANDBOX_422)
+            super().create(name)
+
+    client = OnlyHfresh()
+    WeaviateConn("http://x", client=client).ensure_collection("docs__bge-m3", 4)
+    assert client.attempts == ["hnsw", "hfresh"] and "Docs__bge_m3" in client.colls
+
+
+def test_unrelated_creation_errors_still_raise():
+    class Broken(FakeWeaviateClient):
+        def create(self, name, **kw):
+            raise RuntimeError("401 unauthorized")
+
+    with pytest.raises(RuntimeError, match="401"):
+        WeaviateConn("http://x", client=Broken()).ensure_collection("docs", 4)
+
+
+def test_bare_cloud_host_uses_weaviate_cloud(monkeypatch):
+    """Regression: a Weaviate Cloud host saved without https:// was dialled as
+    plain http on :8080 / gRPC :50051."""
+    import weaviate
+
+    from services.connectors.weaviate_conn import normalize_url
+
+    host = "c3veug6fuercixk3iw26nqqiyga.c0.eu-central-1.aws.weaviate.cloud"
+    assert normalize_url(host) == f"https://{host}"
+    assert normalize_url("localhost:8080") == "http://localhost:8080"
+    calls = {}
+    monkeypatch.setattr(weaviate, "connect_to_weaviate_cloud",
+                        lambda cluster_url, auth_credentials: calls.update(url=cluster_url) or FakeWeaviateClient())
+    monkeypatch.setattr(weaviate, "connect_to_custom",
+                        lambda **kw: pytest.fail("cloud host must not use connect_to_custom"))
+    WeaviateConn(host, "key")
+    assert calls["url"] == f"https://{host}"
+
+
+def test_missing_client_library_is_a_clear_setup_error(monkeypatch, registry):
+    import builtins
+
+    from core import connections
+    from services.connectors import translate_conn as tc
+
+    real_import = builtins.__import__
+
+    def no_weaviate(name, *a, **kw):
+        if name == "weaviate" or name.startswith("weaviate."):
+            raise ImportError("No module named 'weaviate'")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", no_weaviate)
+    conn = connections.create(kind="weaviate", nickname="cloud", url="x.weaviate.cloud")
+    with pytest.raises(tc.StoreError, match="isn't installed in the Python running Queryn"):
+        tc.TranslateConn.from_connection(conn)

@@ -174,3 +174,22 @@ def test_dim_mismatch_fails(migrator, registry, fake_store, installed_adapter):
     _seed(store, dim=5)
     done = migrator.run_job_blocking(_job(registry, conn).id)
     assert done.status is JobStatus.FAILED and "expects 6" in done.error
+
+
+def test_deprecated_target_model_still_completes(migrator, registry, qdrant_mem, provider,
+                                                 installed_adapter, pricing_cache):
+    """The provider no longer serves the target model (deprecated adapter): every
+    vector is still translated and written, and only the optional check is skipped."""
+    conn, q = qdrant_mem
+    p, emb = provider
+    _seed(q)
+
+    def gone(texts, model_id):
+        raise tc.ProviderFatal(f"OpenRouter 404 for {model_id}: model not found")
+
+    emb.embed = gone
+    done = migrator.run_job_blocking(_job(registry, conn, p).id)
+    assert done.status is JobStatus.DONE, done.error
+    assert done.rows_done == N and q.count("docs__bge_m3") == N
+    assert done.cos_sample is None
+    assert any("skipped cosine validation" in e.message for e in tail(done.id))

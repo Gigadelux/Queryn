@@ -17,7 +17,7 @@ registered before the page route `/jobs/{job_id}` (see `router.py`).
 | `GET /setup?step=1..4` | First-run wizard: vector store → provider → choose adapters (same searchable picker, none pre-ticked) → done. |
 | `GET /jobs/{job_id}` | Job detail: live progress card + media dock. 404 page if unknown. |
 | `GET /drift` | Drift test: run form, verdict legend, history. Shows "No provider found" / "No vector store connected" states. |
-| `GET /adapters` | Catalog **read live from each HF repo's `config.json`** (source line: "Catalog from Hugging Face · N adapters · checked …", or the stale/bundled fallback, plus a Refresh button), with a sticky top toolbar (search, All / Not downloaded / Downloaded filter, "Select shown", Download N), installed state, model-card links. Filtering is client-side. |
+| `GET /adapters` | Catalog **read live from each HF repo's `config.json`** (source line: "Catalog from Hugging Face · N adapters · checked …", or the stale/bundled fallback, plus a Refresh button), with a sticky top toolbar (search, All / Not downloaded / Downloaded filter, "Select shown", Download N), installed state, model-card links. Filtering is client-side. A **deprecated** tag marks pairs whose source or target model is no longer in OpenRouter's live `/embeddings/models` list (local models are never flagged; nothing is flagged when the list is unknown). Its `?` tooltip, a native `title` with a help cursor plus a screen-reader copy, explains that the adapter still works and only the model is deprecated. Typing "deprecated" in the search filters to them. |
 | `GET /providers[?next=…]` | Provider accounts (nickname, masked key) + add form + request-a-provider mailto. |
 | `GET /connections` | Qdrant / Weaviate connections + add / test form. |
 | `GET /settings` | Export, import (merge) and delete local data. |
@@ -36,6 +36,8 @@ registered before the page route `/jobs/{job_id}` (see `router.py`).
 | Route | What |
 |---|---|
 | `POST /jobs/{id}/control/{action}` (HX) | `action` ∈ `pause · resume · toggle · stop · faster (×2) · slower (÷2) · delete`, through `JobControl`. Returns the re-rendered dock; `delete` redirects to `/` and only works for done/cancelled/failed/interrupted jobs. **Batch-size range:** min 2 vectors, max half the job's total rows (`services/job_control.batch_bounds`). The dock shows the range, and ×2 / ÷2 clamp to it. Before the source is counted, the max is 4096. |
+| `GET /jobs/{id}/_replace_confirm` | "Are you sure?" dialog for in-place replacement (shown when the store hit its collection limit). |
+| `POST /jobs/{id}/replace_in_place` (HX) | Confirmed: overwrite the source collection with the translated vectors (local copy → drop/recreate → write back, resumable). 409 unless the job is paused on `collection_limit`. |
 | `GET /jobs/{id}/dock` | Dock fragment (refreshed by the client when the status changes). |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/resume` | Back-compat aliases for `stop` / `resume`. |
 

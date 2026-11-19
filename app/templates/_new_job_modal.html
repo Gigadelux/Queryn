@@ -60,8 +60,9 @@
     <datalist id="model-ids">
       {% for m in models %}<option value="{{ m.id }}">{{ m.price }}</option>{% endfor %}
       {% for id in known_source_ids %}<option value="{{ id }}"></option>{% endfor %}
+      {% for name, mid in adapter_names %}<option value="{{ name }}">adapter name for {{ mid }}</option>{% endfor %}
     </datalist>
-    <p class="faint sm">Exact model ids as your provider lists them.</p>
+    <p class="faint sm">Exact model ids as your provider lists them, or an adapter name like <span class="mono">fastembed-bge-small</span>.</p>
   </fieldset>
 
   <fieldset>

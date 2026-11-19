@@ -13,7 +13,21 @@
   </div>
 </header>
 
-{% if job.error %}<div class="alert {{ 'alert-warn' if job.status.value == 'paused' else 'alert-err' }} mono">{{ job.error }}</div>{% endif %}
+{% if job.blocker == "collection_limit" and job.status.value == "paused" %}
+<section class="panel blocker-panel" role="alert">
+  <div class="blocker-copy">
+    <h2>Your vector store is at its collection limit</h2>
+    <p>{{ connection.nickname if connection else "The store" }} won't create another collection, so Queryn can't write
+      <span class="mono">{{ job.target_collection }}</span> next to <span class="mono">{{ job.source_collection }}</span>.
+      Weaviate Cloud sandboxes allow one collection, for example.</p>
+    <p class="faint sm">Either free a collection in your store and resume, or replace this collection's vectors in place.</p>
+  </div>
+  <div class="blocker-actions">
+    <button class="btn btn-danger" data-modal-src="/jobs/{{ job.id }}/_replace_confirm">Replace the vectors in place</button>
+  </div>
+</section>
+{% elif job.error %}<div class="alert {{ 'alert-warn' if job.status.value == 'paused' else 'alert-err' }} mono">{{ job.error }}</div>{% endif %}
+{% if job.replace_source %}<p class="alert alert-warn">Replacing the vectors of <span class="mono">{{ job.source_collection }}</span> in place. Everything is translated to a local copy before the collection is touched, so a crash or pause resumes without losing data.</p>{% endif %}
 
 {% with p = progress %}{% include "_progress.html" %}{% endwith %}
 

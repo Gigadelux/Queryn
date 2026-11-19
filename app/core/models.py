@@ -182,6 +182,8 @@ class Job:
     batches_done: int = 0
     control: Control = Control.RUN
     retries: int = 0
+    blocker: str | None = None      # e.g. "collection_limit": why a paused job can't go on
+    replace_source: bool = False    # user confirmed: overwrite the source collection in place
     status: JobStatus = JobStatus.QUEUED
     phase: Phase = Phase.QUEUED
     rows_done: int = 0

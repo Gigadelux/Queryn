@@ -39,6 +39,85 @@ def _vector_of(obj: Any, name: str | None) -> list[float] | None:
     return vec
 
 
+# Some Weaviate deployments (e.g. Weaviate Cloud sandboxes) only allow specific
+# vector index types and reject the client's default `hnsw` with a 422
+# CONFIG_NOT_ALLOWED that lists the allowed ones. Prefer hnsw; if refused, retry
+# with the first allowed type the server names, keeping cosine distance.
+_INDEX_PREFERENCE = ("hnsw", "hfresh", "dynamic", "flat")
+
+
+def _allowed_index_types(exc: Exception) -> list[str]:
+    import re
+
+    text = str(exc)
+    if "CONFIG_NOT_ALLOWED" not in text and "not allowed for vector_index_type" not in text:
+        return []
+    m = re.search(r"Allowed values:\s*([A-Za-z_,\s]+)", text)
+    found = re.findall(r"[a-z_]+", m.group(1)) if m else []
+    if not found:
+        m = re.search(r"'allowed':\s*\[([^\]]*)\]", text)
+        found = re.findall(r"'([a-z_]+)'", m.group(1)) if m else []
+    return found
+
+
+def create_self_provided_collection(client, name: str, **kwargs) -> str:
+    """Create a self-provided-vector collection with cosine distance, falling back
+    to an index type the server allows. Returns the index type used."""
+    from weaviate.classes.config import Configure, VectorDistances
+
+    def attempt(index: str) -> None:
+        factory = getattr(Configure.VectorIndex, index)
+        client.collections.create(
+            name,
+            vector_config=Configure.Vectors.self_provided(
+                vector_index_config=factory(distance_metric=VectorDistances.COSINE)),
+            **kwargs,
+        )
+
+    try:
+        attempt("hnsw")
+        return "hnsw"
+    except Exception as exc:  # noqa: BLE001
+        allowed = _allowed_index_types(exc)
+        choice = next((t for t in _INDEX_PREFERENCE if t in allowed and t != "hnsw"), None)
+        if choice is None or not hasattr(Configure.VectorIndex, choice):
+            raise
+        attempt(choice)
+        return choice
+
+
+_CLOUD_SUFFIXES = (".weaviate.cloud", ".weaviate.network")
+
+
+def is_weaviate_cloud(host: str | None) -> bool:
+    return bool(host) and host.endswith(_CLOUD_SUFFIXES)
+
+
+def normalize_url(url: str) -> str:
+    """Add a scheme when the user typed a bare host. Weaviate Cloud hosts and
+    anything on port 443 are https; a bare local host is http."""
+    url = (url or "").strip()
+    if "://" in url:
+        return url
+    host = url.split("/")[0].split(":")[0]
+    secure = is_weaviate_cloud(host) or url.split("/")[0].endswith(":443")
+    return f"{'https' if secure else 'http'}://{url}"
+
+
+def _import_weaviate():
+    try:
+        import weaviate
+        from weaviate.classes.init import Auth
+    except ImportError as exc:
+        import sys
+
+        raise RuntimeError(
+            "the weaviate-client package isn't installed in the Python running Queryn "
+            f"({sys.executable}). Start the engine from app/ with `uv run uvicorn main:app` "
+            "(or `uv sync` first) so it uses the app's virtualenv.") from exc
+    return weaviate, Auth
+
+
 class WeaviateConn:
     kind = "weaviate"
 
@@ -48,18 +127,22 @@ class WeaviateConn:
         if client is not None:          # injected (tests)
             self._client = client
             return
-        import weaviate
-        from weaviate.classes.init import Auth
-
-        u = urlparse(url if "://" in url else f"http://{url}")
-        secure = u.scheme == "https"
+        weaviate, Auth = _import_weaviate()
+        auth = Auth.api_key(api_key) if api_key else None
+        u = urlparse(normalize_url(url))
         host = u.hostname or "localhost"
+        if is_weaviate_cloud(host):
+            # Weaviate Cloud: REST on 443 and gRPC on grpc-<host>:443, both TLS.
+            self._client = weaviate.connect_to_weaviate_cloud(
+                cluster_url=u.geturl(), auth_credentials=auth)
+            return
+        secure = u.scheme == "https"
         port = u.port or (443 if secure else 8080)
         self._client = weaviate.connect_to_custom(
             http_host=host, http_port=port, http_secure=secure,
             grpc_host=host, grpc_port=grpc_port or (443 if secure else 50051),
             grpc_secure=secure,
-            auth_credentials=Auth.api_key(api_key) if api_key else None,
+            auth_credentials=auth,
             skip_init_checks=False,
         )
 
@@ -156,15 +239,7 @@ class WeaviateConn:
                 raise ValueError(
                     f"target collection {name!r} exists with dim {have}, need {dim}")
             return
-        from weaviate.classes.config import Configure, VectorDistances
-
-        self._client.collections.create(
-            class_name(name),
-            vector_config=Configure.Vectors.self_provided(
-                vector_index_config=Configure.VectorIndex.hnsw(
-                    distance_metric=VectorDistances.COSINE),
-            ),
-        )
+        create_self_provided_collection(self._client, class_name(name))
 
     def upsert(self, collection: str, batch: VectorBatch) -> None:
         coll = self._coll(collection)
@@ -196,6 +271,23 @@ class WeaviateConn:
     def delete_collection(self, name: str) -> None:
         if self.exists(name):
             self._client.collections.delete(class_name(name))
+
+    def replace_collection(self, name: str, dim: int) -> None:
+        """Drop and recreate with self-provided vectors, keeping the property schema
+        (names + data types) so payloads keep their types instead of auto-schema."""
+        cname = class_name(name)
+        props = []
+        if self.exists(name):
+            try:
+                from weaviate.classes.config import Property
+
+                for p in self._client.collections.get(cname).config.get().properties:
+                    props.append(Property(name=p.name, data_type=p.data_type))
+            except Exception:  # noqa: BLE001 — fall back to auto-schema
+                props = []
+            self._client.collections.delete(cname)
+        kwargs = {"properties": props} if props else {}
+        create_self_provided_collection(self._client, cname, **kwargs)
 
     def close(self) -> None:
         try:

@@ -30,7 +30,7 @@ from typing import Any
 from core.config import Settings, get_settings
 from core.models import Control, Job, JobMode, JobStatus, Phase, utcnow
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # v1 — the original demo table (kept so old databases upgrade in place).
 _V1 = """
@@ -127,6 +127,14 @@ def migrate_schema(conn: sqlite3.Connection) -> int:
         have = {r[1] for r in conn.execute("PRAGMA table_info(drift_runs)")}
         if "baseline_ts" not in have:
             conn.execute("ALTER TABLE drift_runs ADD COLUMN baseline_ts TEXT")
+    if version < 4:
+        # v4: a paused job can carry a machine-readable blocker (e.g. the store's
+        # collection quota) and an opt-in to replace its source collection in place
+        have = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+        if "blocker" not in have:
+            conn.execute("ALTER TABLE jobs ADD COLUMN blocker TEXT")
+        if "replace_source" not in have:
+            conn.execute("ALTER TABLE jobs ADD COLUMN replace_source INTEGER NOT NULL DEFAULT 0")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return version
 
@@ -157,6 +165,8 @@ def _row_to_job(row: sqlite3.Row) -> Job:
         batches_done=row["batches_done"],
         control=Control(row["control"]),
         retries=row["retries"],
+        blocker=row["blocker"],
+        replace_source=bool(row["replace_source"]),
         status=JobStatus(row["status"]),
         phase=Phase(row["phase"]),
         rows_done=row["rows_done"],
@@ -313,7 +323,7 @@ class Registry:
         if job is None or not job.status.is_resumable:
             return False
         self.update(job_id, status=JobStatus.QUEUED, control=Control.RUN,
-                    error=None, finished_at=None)
+                    error=None, finished_at=None, blocker=None)
         return True
 
     def set_control(self, job_id: str, control: Control) -> None:

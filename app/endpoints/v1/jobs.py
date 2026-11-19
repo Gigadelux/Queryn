@@ -104,6 +104,28 @@ def resume_job(request: Request, job_id: str):
     return job_control(request, job_id, "resume")
 
 
+@router.get("/jobs/{job_id}/_replace_confirm", response_class=HTMLResponse)
+def replace_confirm(request: Request, job_id: str):
+    ctx = jobs_controller.detail_context(job_id)
+    if ctx is None:
+        return HTMLResponse("", status_code=404)
+    return render(request, "_replace_confirm.html", ctx)
+
+
+@router.post("/jobs/{job_id}/replace_in_place")
+def replace_in_place(request: Request, job_id: str):
+    """Confirmed from the "Are you sure?" dialog."""
+    if jobs_controller.registry().try_get(job_id) is None:
+        return HTMLResponse("", status_code=404)
+    try:
+        jobs_controller.control().replace_in_place(job_id)
+    except JobControlError as exc:
+        return render(request, "_form_error.html", {"error": str(exc)}, status_code=409)
+    if is_htmx(request):
+        return HTMLResponse("", headers={"HX-Redirect": f"/jobs/{job_id}"})
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+
 @router.get("/jobs/{job_id}/dock", response_class=HTMLResponse)
 def job_dock(request: Request, job_id: str):
     if jobs_controller.registry().try_get(job_id) is None:

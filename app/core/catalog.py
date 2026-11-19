@@ -34,10 +34,10 @@ MODEL_ROSTER: dict[str, int] = {
     "fastembed-bge-small": 384,
 }
 
-# Exact OpenRouter model id -> adapter key. Taken from the embedding pipeline's
-# config (Adapters/embedding_pipeline.py). `fastembed-bge-small` is a local ONNX
-# model with no OpenRouter id, so pairs involving it can't be selected while
-# OpenRouter is the only provider.
+# Exact model id -> adapter key. Taken from the embedding pipeline's config
+# (Adapters/pipelines/embedding_pipeline.py). `fastembed-bge-small` is the local
+# FastEmbed model (no OpenRouter id): it can be a migration *source* in adapter
+# mode (e.g. the try/ sample collections), but not a re-embed target.
 MODEL_ALIASES: dict[str, str] = {
     "openai/text-embedding-ada-002": "ada-002",
     "openai/text-embedding-3-small": "te3-small",
@@ -47,6 +47,7 @@ MODEL_ALIASES: dict[str, str] = {
     "perplexity/pplx-embed-v1-0.6b": "pplx-embed-1",
     "nvidia/llama-nemotron-embed-vl-1b-v2": "nemotron-1b-free",
     "nvidia/llama-nemotron-embed-vl-1b-v2:free": "nemotron-1b-free",
+    "BAAI/bge-small-en-v1.5": "fastembed-bge-small",
 }
 # Preferred id per key (first one listed wins for the reverse lookup).
 _KEY_TO_ID: dict[str, str] = {}
@@ -54,8 +55,84 @@ for _id, _key in MODEL_ALIASES.items():
     _KEY_TO_ID.setdefault(_key, _id)
 
 
+# Models that run locally (FastEmbed) and are never served by OpenRouter, so they
+# can't be "deprecated" by disappearing from it.
+LOCAL_MODEL_KEYS = {"fastembed-bge-small"}
+
+
+def model_ids_for(key: str) -> list[str]:
+    """Every exact provider id that maps to an adapter key (some have two, e.g. :free)."""
+    return [i for i, k in MODEL_ALIASES.items() if k == key]
+
+
+def deprecated_models(info: "AdapterInfo", live_ids: set[str] | None) -> list[str]:
+    """Adapter keys of this pair whose model is no longer listed by the provider.
+
+    `live_ids` is the provider's current embedding-model list (OpenRouter's
+    /embeddings/models). None or empty means "unknown" (offline): nothing is
+    flagged rather than everything. Local models are never flagged."""
+    if not live_ids:
+        return []
+    out = []
+    for key in (info.source_model, info.target_model):
+        if key in LOCAL_MODEL_KEYS:
+            continue
+        if not any(i in live_ids for i in model_ids_for(key)):
+            out.append(key)
+    return out
+
+
+def _known_keys() -> set[str]:
+    keys = set(MODEL_ROSTER) | set(MODEL_ALIASES.values())
+    try:
+        for a in _by_pair().values():
+            keys.update((a.source_model, a.target_model))
+    except Exception:  # noqa: BLE001 — catalog not loadable yet: aliases are enough
+        pass
+    return keys
+
+
 def adapter_key(model_id: str) -> str | None:
-    return MODEL_ALIASES.get(model_id)
+    """Adapter key for a model name, leniently. Accepts:
+      - an exact provider id:             "BAAI/bge-small-en-v1.5", "baai/bge-m3"
+      - any capitalisation of one:        "baai/bge-small-en-v1.5", "BAAI/bge-m3"
+      - the id without its org prefix:    "bge-small-en-v1.5", "text-embedding-3-small"
+      - the Queryn/adapter name itself:   "fastembed-bge-small", "bge-m3"
+    """
+    name = (model_id or "").strip()
+    if not name:
+        return None
+    if name in MODEL_ALIASES:
+        return MODEL_ALIASES[name]
+    low = name.lower()
+    keys = {k.lower(): k for k in _known_keys()}
+    if low in keys:
+        return keys[low]
+    by_lower = {i.lower(): k for i, k in MODEL_ALIASES.items()}
+    if low in by_lower:
+        return by_lower[low]
+    if "/" not in low:                       # "bge-small-en-v1.5" → unique suffix match
+        hits = {k for i, k in MODEL_ALIASES.items() if i.lower().split("/", 1)[-1] == low}
+        if len(hits) == 1:
+            return hits.pop()
+    return None
+
+
+def canonical_model_id(name: str) -> str:
+    """The exact provider id to store on a job / send to the provider. Known models
+    resolve to their canonical id ("fastembed-bge-small" → "BAAI/bge-small-en-v1.5",
+    "BAAI/bge-m3" → "baai/bge-m3"); unknown names are kept as typed."""
+    name = (name or "").strip()
+    if name in MODEL_ALIASES:
+        return name
+    key = adapter_key(name)
+    if key:
+        # keep the user's exact alias if it is one (e.g. the ':free' variant)
+        for alias, k in MODEL_ALIASES.items():
+            if k == key and alias.lower() == name.lower():
+                return alias
+        return model_id_for(key) or name
+    return name
 
 
 def model_id_for(key: str) -> str | None:

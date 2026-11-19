@@ -887,3 +887,30 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
 .catalog-live .cs-dot { background: var(--ok); }
 .catalog-stale .cs-dot, .catalog-fallback .cs-dot { background: var(--warn); }
+
+/* ---- deprecated adapter tag (native tooltip, help cursor) --------------- */
+.badge-deprecated {
+  margin-left: 6px; color: var(--warn); border-color: var(--warn-line);
+  cursor: help; white-space: nowrap;
+}
+.badge-deprecated .q {
+  display: inline-grid; place-items: center; width: 12px; height: 12px; margin-left: 3px;
+  border: 1px solid currentColor; border-radius: 50%; font-size: 8.5px; line-height: 1;
+}
+.badge-deprecated:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+table.jobs.adapters-table th, table.jobs.adapters-table td { padding-left: 10px; padding-right: 10px; }
+.cos-cell { display: inline-flex; align-items: center; gap: 10px; }
+.cos-cell .minibar { width: 84px; max-width: 84px; margin: 0; flex: none; }
+
+/* ---- collection-limit blocker + replace confirm -------------------------- */
+.blocker-panel {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  padding: 18px 20px; margin-bottom: 16px; border-color: var(--warn-line); overflow: visible;
+}
+.blocker-copy h2 { font: 700 16px/1.3 var(--font-display); color: var(--warn); margin-bottom: 6px; }
+.blocker-copy p { margin: 0 0 6px; color: var(--text-muted); max-width: 68ch; }
+.blocker-actions { flex: none; }
+.replace-steps { margin: 0 0 14px; padding-left: 20px; color: var(--text-muted); }
+.replace-steps li { margin-bottom: 6px; }
+.replace-confirm .kv.cost-box dd { font-family: var(--font-ui); }
+@media (max-width: 720px) { .blocker-panel { flex-direction: column; align-items: flex-start; } }

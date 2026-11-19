@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from core import catalog
-from services import adapter_store, hub_catalog
+from services import adapter_store, hub_catalog, pricing
 
 
 def _band(cos: float) -> str:
@@ -38,13 +38,23 @@ def _source_view(meta: dict) -> dict:
     }
 
 
+def _live_model_ids() -> set[str]:
+    """OpenRouter's current embedding models (cached 6 h). Empty when unknown."""
+    try:
+        return {m.id for m in pricing.list_embedding_models()}
+    except Exception:  # noqa: BLE001 — never break the page over the badge
+        return set()
+
+
 def list_context(**extra) -> dict:
     infos = catalog.all_adapters()
     meta = catalog.catalog_meta()
+    live = _live_model_ids()
     return {
         "meta": meta,
         "catalog_source": _source_view(meta),
         "stats": catalog.stats(),
+        "deprecation_known": bool(live),
         "adapters": [
             {
                 "pair_id": a.pair_id,
@@ -64,6 +74,7 @@ def list_context(**extra) -> dict:
                 "repo": a.repo_id or adapter_store.repo_id(a.pair_id),
                 "revision": (a.revision or "")[:7],
                 "converted_at": a.converted_at,
+                "deprecated": catalog.deprecated_models(a, live),
             }
             for a in infos
         ],

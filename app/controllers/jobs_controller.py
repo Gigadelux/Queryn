@@ -190,6 +190,8 @@ def new_job_context() -> dict:
         "models": [{"id": m.id, "price": _price_label(m.price_per_mtok)} for m in models],
         "models_stale": snap.get("stale", False),
         "known_source_ids": sorted(catalog.MODEL_ALIASES),
+        # adapter names ("fastembed-bge-small", "te3-small", …) are accepted too
+        "adapter_names": sorted({k: catalog.model_id_for(k) for k in catalog.MODEL_ROSTER}.items()),
     }
 
 
@@ -216,8 +218,12 @@ def collections_context(connection_id: str) -> dict:
 
 def preview(*, connection_id: str, collection: str, source_model: str, target_model: str,
             mode: str, text_field: str) -> dict:
+    source_model = catalog.canonical_model_id(source_model)
+    target_model = catalog.canonical_model_id(target_model)
     adapter = catalog.pick_adapter_by_ids(source_model, target_model)
     ctx: dict = {
+        "source_model": source_model,
+        "target_model": target_model,
         "adapter": adapter,
         "mode": mode,
         "pair_id": adapter.pair_id if adapter else None,
@@ -264,8 +270,9 @@ def create_job(form: dict, *, hold: bool = False) -> Job:
     """`hold=True` creates the job PAUSED (e.g. while a pre-flight drift check runs)."""
     connection_id = form.get("connection_id", "").strip()
     collection = form.get("source_collection", "").strip()
-    source_model = form.get("source_model", "").strip()
-    target_model = form.get("target_model", "").strip()
+    # Accept "fastembed-bge-small", "BAAI/bge-m3", … but store the exact provider id.
+    source_model = catalog.canonical_model_id(form.get("source_model", ""))
+    target_model = catalog.canonical_model_id(form.get("target_model", ""))
     mode = JobMode(form.get("mode", "adapter"))
     text_field = form.get("text_field", "").strip()
     provider_id = form.get("provider_id", "").strip() or None

@@ -150,6 +150,20 @@ class JobControl:
         self.registry.delete_job(job_id)
         shutil.rmtree(self.settings.job_dir(job_id), ignore_errors=True)
 
+    def replace_in_place(self, job_id: str) -> None:
+        """User confirmed: the store can't hold another collection, so overwrite the
+        source collection with the translated vectors (see Migrator._replace_in_place).
+        Only offered for jobs paused on the store's collection limit."""
+        from services.migrator import BLOCKER_COLLECTION_LIMIT
+
+        job = self.registry.get(job_id)
+        if job.blocker != BLOCKER_COLLECTION_LIMIT or job.status is not JobStatus.PAUSED:
+            raise JobControlError("in-place replacement is only offered when the store's "
+                                  "collection limit stopped the job")
+        self.registry.update(job_id, replace_source=1, target_collection=job.source_collection,
+                             cursor=None, batches_done=0, rows_done=0, cos_sample=None)
+        self.registry.requeue(job_id)
+
     def apply(self, job_id: str, action: str) -> ControlState | None:
         actions = {
             "pause": self.pause, "resume": self.resume, "toggle": self.toggle,

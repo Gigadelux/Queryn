@@ -34,7 +34,8 @@ from services.connectors.openrouter_conn import (  # re-exported
 )
 
 __all__ = [
-    "TranslateConn", "StoreUnavailable", "StoreError", "CollectionInfo", "VectorBatch",
+    "TranslateConn", "StoreUnavailable", "StoreError", "CollectionLimitReached",
+    "is_collection_limit", "CollectionInfo", "VectorBatch",
     "embedder_for", "adapter_for", "EmbedResult", "OpenRouterConn",
     "ProviderError", "ProviderFatal", "ProviderUnavailable", "cosine_rows",
     "register_backend", "clear_backends",
@@ -51,6 +52,17 @@ class StoreUnavailable(RuntimeError):
     """The store stayed unreachable through every retry — pause and resume later."""
 
 
+class CollectionLimitReached(StoreError):
+    """The store refuses to create another collection (plan quota, e.g. a Weaviate
+    Cloud sandbox: 429 USAGE_LIMIT_EXCEEDED, limit 'collections'). Retrying can't
+    help; the user must free a slot or replace the source collection in place."""
+
+
+def is_collection_limit(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "usage_limit_exceeded" in text and "collection" in text
+
+
 # Test / embedding hook: connection_id -> ready backend (e.g. QdrantConn(":memory:")).
 _BACKENDS: dict[str, Any] = {}
 
@@ -65,6 +77,8 @@ def clear_backends() -> None:
 
 def _is_transient(exc: Exception) -> bool:
     if isinstance(exc, (ValueError, KeyError, StoreError)):
+        return False
+    if is_collection_limit(exc):             # a quota, not an outage: don't retry
         return False
     text = f"{type(exc).__name__} {exc}".lower()
     if any(s in text for s in ("not found", "doesn't exist", "does not exist",
@@ -104,12 +118,19 @@ class TranslateConn:
         if conn.kind == "qdrant":
             from services.connectors.qdrant_conn import QdrantConn
 
-            return cls(QdrantConn(conn.url, api_key), **kw)
+            try:
+                return cls(QdrantConn(conn.url, api_key), **kw)
+            except RuntimeError as exc:          # client library missing: setup, not outage
+                raise StoreError(str(exc)) from exc
         if conn.kind == "weaviate":
             from services.connectors.weaviate_conn import WeaviateConn
 
             try:
                 backend = WeaviateConn(conn.url, api_key)
+            except RuntimeError as exc:
+                if "isn't installed" in str(exc):
+                    raise StoreError(str(exc)) from exc
+                raise StoreUnavailable(f"cannot reach Weaviate at {conn.url}: {exc}") from exc
             except Exception as exc:
                 raise StoreUnavailable(f"cannot reach Weaviate at {conn.url}: {exc}") from exc
             return cls(backend, **kw)
@@ -125,6 +146,8 @@ class TranslateConn:
             try:
                 return fn()
             except Exception as exc:  # noqa: BLE001 — classified below
+                if is_collection_limit(exc):
+                    raise CollectionLimitReached(f"{what}: {exc}") from exc
                 if not _is_transient(exc):
                     raise StoreError(f"{what}: {exc}") from exc
                 last = exc
@@ -200,6 +223,17 @@ class TranslateConn:
 
     def delete_collection(self, name: str) -> None:
         self._call("delete collection", lambda: self.backend.delete_collection(name))
+
+    def replace_collection(self, name: str, dim: int) -> None:
+        """Drop `name` and recreate it empty for `dim`-d vectors, keeping what the
+        backend can keep (Weaviate: property schema). Used by in-place replacement."""
+        def go() -> None:
+            if hasattr(self.backend, "replace_collection"):
+                self.backend.replace_collection(name, dim)
+            else:
+                self.backend.delete_collection(name)
+                self.backend.ensure_collection(name, dim)
+        self._call("replace collection", go)
 
     def close(self) -> None:
         if self._owned:

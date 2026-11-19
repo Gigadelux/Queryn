@@ -69,6 +69,40 @@ a team working note (`docs/engine-design-decisions.md`, not committed).
   [`engine-endpoints.md`](engine-endpoints.md) (every route).
 - Superseded by v0.2 below: the mocks are gone.
 
+### Unreleased
+
+- **Store at its collection limit** (e.g. Weaviate Cloud sandbox: `429 USAGE_LIMIT_EXCEEDED`,
+  limit `collections`): detected instead of retried as an outage. The job pauses with a
+  `collection_limit` blocker, and its page explains why and offers **Replace the vectors in
+  place**, behind an "Are you sure?" dialog that spells out what's lost. On confirm the job
+  (1) translates everything to a local copy (store untouched), (2) checks the source didn't
+  change, drops it and recreates it for the new vector size, keeping the Weaviate property
+  schema, then (3) writes back with the same ids and payloads. Each step is checkpointed: a crash
+  resumes from the local copy, ⏹ during write-back becomes a pause, and re-embed rows with
+  no text abort before anything is deleted. The Drift test explains the same limit for its
+  footprint collection. Schema v4 (`jobs.blocker`, `jobs.replace_source`).
+
+- **Deprecated adapters**: pairs whose source or target model has disappeared from
+  OpenRouter's embedding-model list get a **deprecated** tag. Its `?` tooltip explains that
+  the adapter still downloads and translates (translation is local), but the model itself
+  can't make new embeddings through OpenRouter anymore. Today that's the 13 `nemotron-1b-free`
+  pairs. The tag is searchable, local models are never flagged, and nothing is flagged
+  when offline. (`catalog.deprecated_models()`)
+- Fix: model names in the new-migration form are matched leniently. Accepted forms are the adapter
+  name (`fastembed-bge-small`), any capitalisation (`baai/bge-small-en-v1.5`), and the id
+  without its org prefix. The job still stores the exact provider id. Before, only the exact,
+  case-sensitive id matched, so `fastembed-bge-small` found no adapter.
+- Fix: the engine's Weaviate connector handles Weaviate Cloud hosts saved without
+  `https://`, and a missing client library is reported as a setup error naming the running
+  Python instead of "couldn't reach".
+- Fix: if the target model can't be embedded during the optional quality check (deprecated
+  model or provider outage), the check is skipped and the finished migration stays DONE.
+  Before, it was marked FAILED after writing every vector.
+- `try/`: sample-data pipelines for Qdrant and Weaviate (whole-question embeddings,
+  `EMBED_MODEL` = local `fastembed-bge-small` by default or any OpenRouter model). Both
+  Weaviate creators fall back to an allowed vector index type (e.g. `hfresh`) when a cluster
+  refuses `hnsw`.
+
 ### Engine v0.2.2: live adapter catalog
 
 - The adapter list is **built from the Hugging Face Hub**: every

@@ -1,0 +1,28 @@
+<div class="modal-head">
+  <h2 id="modal-title">Are you sure?</h2>
+  <button class="icon-btn" data-modal-close aria-label="Close">&times;</button>
+</div>
+<div class="modal-pad replace-confirm">
+  <p>This replaces every vector in <span class="mono">{{ job.source_collection }}</span>
+    ({{ "{:,}".format(job.rows_total) if job.rows_total else "all" }} vectors) with
+    <span class="mono">{{ job.target_model }}</span> vectors.</p>
+  <ol class="replace-steps">
+    <li>Queryn translates every vector and saves the result on this machine first. Your store isn't touched during this step.</li>
+    <li>It deletes <span class="mono">{{ job.source_collection }}</span> and recreates it with the same name for the new vector size. The text and other properties are kept.</li>
+    <li>It writes the translated vectors back.</li>
+  </ol>
+  <dl class="kv cost-box">
+    <dt>you lose</dt><dd>the <span class="mono">{{ job.source_model }}</span> vectors in this collection</dd>
+    <dt>breaks until updated</dt><dd>anything that still searches this collection with <span class="mono">{{ job.source_model }}</span> embeddings</dd>
+    <dt>if it's interrupted</dt><dd>the job pauses and resumes from the local copy, so no data is lost</dd>
+  </dl>
+  <p class="faint sm">This can't be undone from Queryn. If you might need the old vectors, back up the collection in your store first.</p>
+  <form hx-post="/jobs/{{ job.id }}/replace_in_place" hx-target="#replace-error"
+        x-data="{ busy: false }" @submit="busy = true">
+    <div id="replace-error"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn" data-modal-close>Cancel</button>
+      <button type="submit" class="btn btn-danger" :disabled="busy">Yes, replace the vectors</button>
+    </div>
+  </form>
+</div>
