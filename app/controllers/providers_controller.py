@@ -1,40 +1,53 @@
-"""View logic for the BYOK providers page."""
+"""View logic for the Providers page — provider *accounts* (nickname + key),
+not models. Only OpenRouter for now; others via the request-a-provider CTA."""
 
 from __future__ import annotations
 
 from core import providers as providers_store
-from core.models import ProviderConfig
+from services.connectors import translate_conn as tc
 
 
-def list_context() -> dict:
-    providers = providers_store.load()
+def list_context(**extra) -> dict:
     return {
-        "providers": [
-            {
-                "name": p.name,
-                "base_url": p.base_url,
-                "api_key_env": p.api_key_env or "—",
-                "model": p.model,
-                "dim": p.dim,
-                "key_present": p.key_present,
-                "local": p.base_url.startswith("local://"),
-            }
-            for p in providers
-        ],
-        "path": str(providers_store.get_settings().providers_path),
-        "missing": sum(1 for p in providers if p.api_key_env and not p.key_present),
+        "providers": providers_store.load(),
+        "kinds": list(providers_store.SUPPORTED_KINDS),
+        **extra,
     }
 
 
-def save(form: dict) -> dict:
-    """`form` maps '<name>.base_url' / '<name>.api_key_env' -> value. Only the
-    editable fields are written; keys and dims are left as configured."""
-    current = providers_store.load()
-    updated: list[ProviderConfig] = []
-    for p in current:
-        p.base_url = form.get(f"{p.name}.base_url", p.base_url).strip() or p.base_url
-        env = form.get(f"{p.name}.api_key_env", p.api_key_env)
-        p.api_key_env = (env or "").strip()
-        updated.append(p)
-    providers_store.save(updated)
-    return list_context()
+def create(form: dict) -> dict:
+    try:
+        p = providers_store.create(
+            nickname=form.get("nickname", ""),
+            api_key=form.get("api_key", ""),
+            kind=form.get("kind", "openrouter"),
+        )
+    except providers_store.ProviderError as exc:
+        return list_context(error=str(exc), form=form)
+    return list_context(saved=f"Added {p.nickname}.")
+
+
+def update(provider_id: str, form: dict) -> dict:
+    try:
+        p = providers_store.update(provider_id, nickname=form.get("nickname"),
+                                   api_key=form.get("api_key") or None)
+    except providers_store.ProviderError as exc:
+        return list_context(error=str(exc))
+    return list_context(saved=f"Saved {p.nickname}.")
+
+
+def delete(provider_id: str) -> dict:
+    providers_store.delete(provider_id)
+    return list_context(saved="Provider removed.")
+
+
+def check(provider_id: str) -> dict:
+    p = providers_store.get(provider_id)
+    if p is None:
+        return {"ok": False, "message": "Provider not found."}
+    try:
+        ok = tc.embedder_for(p).check_key()
+    except tc.ProviderError as exc:
+        return {"ok": False, "message": str(exc)}
+    return {"ok": ok, "message": "OpenRouter accepted the key." if ok
+            else "OpenRouter rejected the key, or couldn't be reached."}

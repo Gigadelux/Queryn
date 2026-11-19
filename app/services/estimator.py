@@ -1,46 +1,54 @@
-"""Pre-flight estimate for a migration: bytes moved, request count, cost, and
-wall-clock — plus what a full re-embed would have cost instead, which is the
-number that justifies the translation path.
+"""Pre-flight estimate for a migration — from a real read of the source.
 
-Demo figures. The re-embed price uses public per-1M-token rates from the
-embedding pipeline; the adapter path is priced at local-compute-only.
+1. Count the source collection and read its dim through translate_conn.
+2. Sample up to 200 payloads of the text field → measured tokens/row.
+3. Price with the *live* OpenRouter rate of the target model (services/pricing).
+
+Adapter path: the only provider spend is the validation sample (re-embed N rows
+to measure real cosine); compute runs locally. Re-embed path: every row's text
+goes through the provider. Both numbers are always shown, because the gap is
+what justifies the adapter.
 """
 
 from __future__ import annotations
 
-from core.catalog import MODEL_ROSTER, pick_adapter
+from core import catalog
+from core.config import get_settings
 from core.models import Estimate
+from services import pricing
 
 _BYTES_PER_FLOAT = 4
-_REEMBED_USD_PER_1M_TOKENS = {
-    "ada-002": 0.10, "te3-small": 0.02, "qwen3-emb-8b": 0.01, "bge-m3": 0.01,
-    "me5-large": 0.01, "pplx-embed-1": 0.004, "nemotron-1b-free": 0.0,
-    "fastembed-bge-small": 0.0,
-}
-_APPROX_TOKENS_PER_ROW = 220
-_ADAPTER_ROWS_PER_S = 45_000.0        # onnxruntime CPU, batched
-_REEMBED_ROWS_PER_S = 900.0          # provider-bound
+_ADAPTER_ROWS_PER_S = 20_000.0      # onnxruntime CPU incl. store I/O, conservative
+_REEMBED_ROWS_PER_S = 400.0         # provider-bound
+_FALLBACK_TOKENS_PER_ROW = 220.0    # corpus mean from the training pipeline
 
 
-def estimate(source_model: str, target_model: str, rows: int) -> Estimate:
-    in_dim = MODEL_ROSTER.get(source_model, 1536)
-    out_dim = MODEL_ROSTER.get(target_model, 1024)
-    adapter = pick_adapter(source_model, target_model)
+def estimate_from_sample(
+    *,
+    source_model: str,
+    target_model: str,
+    rows: int,
+    in_dim: int | None,
+    sample_texts: list[str],
+    mode: str = "adapter",
+) -> Estimate:
+    s = get_settings()
+    adapter = catalog.pick_adapter_by_ids(source_model, target_model)
+    out_dim = adapter.out_dim if adapter else (
+        catalog.MODEL_ROSTER.get(catalog.adapter_key(target_model) or "", 0) or 0)
+    in_dim = in_dim or (adapter.in_dim if adapter else 0)
 
-    read_bytes = rows * in_dim * _BYTES_PER_FLOAT
-    write_bytes = rows * out_dim * _BYTES_PER_FLOAT
-    requests = (rows + 511) // 512
+    tokens_per_row = (pricing.estimate_tokens(sample_texts) / len(sample_texts)
+                      if sample_texts else _FALLBACK_TOKENS_PER_ROW)
+    price = pricing.price_per_token(target_model)
+    priced = price is not None
+    p = price or 0.0
 
-    reembed_tokens = rows * _APPROX_TOKENS_PER_ROW
-    reembed_cost = reembed_tokens / 1_000_000 * _REEMBED_USD_PER_1M_TOKENS.get(target_model, 0.02)
+    reembed_cost = rows * tokens_per_row * p
+    validate_rows = min(rows, s.validate_sample)
+    adapter_cost = validate_rows * tokens_per_row * p
 
-    if adapter is not None:
-        est_cost = round(rows / 1_000_000 * 0.002, 4)   # local compute proxy
-        est_seconds = rows / _ADAPTER_ROWS_PER_S
-    else:
-        est_cost = round(reembed_cost, 4)
-        est_seconds = rows / _REEMBED_ROWS_PER_S
-
+    use_adapter = mode == "adapter" and adapter is not None
     return Estimate(
         rows=rows,
         source_model=source_model,
@@ -49,10 +57,33 @@ def estimate(source_model: str, target_model: str, rows: int) -> Estimate:
         out_dim=out_dim,
         has_adapter=adapter is not None,
         adapter_cos=adapter.best_test_cos if adapter else None,
-        requests=requests,
-        read_bytes=read_bytes,
-        write_bytes=write_bytes,
-        est_cost_usd=est_cost,
-        est_reembed_cost_usd=round(reembed_cost, 4),
-        est_seconds=round(est_seconds, 1),
+        requests=(rows + s.batch_size - 1) // s.batch_size,
+        read_bytes=rows * in_dim * _BYTES_PER_FLOAT,
+        write_bytes=rows * out_dim * _BYTES_PER_FLOAT,
+        est_cost_usd=round(adapter_cost if use_adapter else reembed_cost, 6),
+        est_reembed_cost_usd=round(reembed_cost, 6),
+        est_seconds=round(rows / (_ADAPTER_ROWS_PER_S if use_adapter else _REEMBED_ROWS_PER_S), 1),
+        tokens_per_row=round(tokens_per_row, 1),
+        price_per_mtok=None if price is None else price * 1_000_000,
+        priced=priced,
+        sampled_rows=len(sample_texts),
+    )
+
+
+def estimate(
+    *,
+    conn,                       # TranslateConn
+    collection: str,
+    text_field: str,
+    source_model: str,
+    target_model: str,
+    mode: str = "adapter",
+    rows: int | None = None,
+) -> Estimate:
+    total = rows if rows is not None else conn.count(collection)
+    dim = conn.dim(collection)
+    sample = conn.sample_payloads(collection, text_field, 200) if text_field else []
+    return estimate_from_sample(
+        source_model=source_model, target_model=target_model, rows=total,
+        in_dim=dim, sample_texts=sample, mode=mode,
     )

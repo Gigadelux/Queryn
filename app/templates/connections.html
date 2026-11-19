@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Vector stores · Queryn{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Vector stores</h1>
+    <p class="sub">The Qdrant or Weaviate instances you run. Queryn reads from a source collection and writes the migrated vectors to a new one beside it.</p>
+  </div>
+</header>
+
+<div class="split">
+  {% include "_connections_list.html" %}
+  <aside class="panel">
+    <div class="panel-head"><h2>Connect a store</h2></div>
+    {% include "_connection_form.html" %}
+  </aside>
+</div>
+{% endblock %}

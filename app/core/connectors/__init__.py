@@ -1,4 +1,3 @@
-from core.connectors.base import VectorBatch, VectorStoreConnector
-from core.connectors.mock import MockVectorStore
+from core.connectors.base import CollectionInfo, VectorBatch, VectorStoreConnector
 
-__all__ = ["VectorBatch", "VectorStoreConnector", "MockVectorStore"]
+__all__ = ["CollectionInfo", "VectorBatch", "VectorStoreConnector"]

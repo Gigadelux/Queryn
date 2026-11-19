@@ -1,0 +1,59 @@
+{# The job's transport bar. Each button POSTs to /jobs/<id>/control/<action>
+   (→ jobs_controller → services.job_control.JobControl) and the response
+   re-renders this dock. Batch-size changes apply from the next batch. #}
+{% set d = dock %}
+<div id="dock" class="dock" role="toolbar" aria-label="Job controls">
+  <div class="dock-inner">
+    <div class="dock-state">
+      <span class="badge badge-{{ d.status }}">{{ d.status }}</span>
+      {% if dock_error %}<span class="dock-error">{{ dock_error }}</span>{% endif %}
+    </div>
+
+    <div class="transport">
+      <button class="tbtn" title="Halve the batch size (min {{ d.min_batch }})" aria-label="Halve the batch size"
+              hx-post="/jobs/{{ d.job_id }}/control/slower" hx-target="#dock" hx-swap="outerHTML"
+              {{ 'disabled' if not d.can_slower }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6 4 12l7 6zM20 6l-7 6 7 6z"/></svg>
+      </button>
+
+      {% if d.can_resume %}
+      <button class="tbtn tbtn-main" title="Resume" aria-label="Resume"
+              hx-post="/jobs/{{ d.job_id }}/control/resume" hx-target="#dock" hx-swap="outerHTML">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>
+      </button>
+      {% else %}
+      <button class="tbtn tbtn-main" title="Pause" aria-label="Pause"
+              hx-post="/jobs/{{ d.job_id }}/control/pause" hx-target="#dock" hx-swap="outerHTML"
+              {{ 'disabled' if not d.can_pause }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+      </button>
+      {% endif %}
+
+      <button class="tbtn" title="Stop the job" aria-label="Stop the job"
+              hx-post="/jobs/{{ d.job_id }}/control/stop" hx-target="#dock" hx-swap="outerHTML"
+              hx-confirm="Stop this migration? Rows already written stay in the target collection."
+              {{ 'disabled' if not d.can_stop }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>
+      </button>
+
+      <button class="tbtn" title="Double the batch size (max half the job: {{ '{:,}'.format(d.max_batch) }})" aria-label="Double the batch size"
+              hx-post="/jobs/{{ d.job_id }}/control/faster" hx-target="#dock" hx-swap="outerHTML"
+              {{ 'disabled' if not d.can_faster }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 6l7 6-7 6zM4 6l7 6-7 6z"/></svg>
+      </button>
+    </div>
+
+    <div class="counter" aria-live="polite">
+      <span class="counter-value mono">{{ "{:,}".format(d.batch_size) }}</span>
+      <span class="counter-label">rows per batch · {{ "{:,}".format(d.min_batch) }}–{{ "{:,}".format(d.max_batch) }}</span>
+    </div>
+
+    <div class="dock-end">
+      {% if d.can_delete %}
+      <button class="btn btn-danger"
+              hx-post="/jobs/{{ d.job_id }}/control/delete"
+              hx-confirm="Delete this job and its history? Migrated vectors in your store are kept.">Delete job</button>
+      {% endif %}
+    </div>
+  </div>
+</div>

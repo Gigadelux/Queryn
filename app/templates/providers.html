@@ -5,22 +5,32 @@
 <header class="page-head">
   <div>
     <h1>Providers</h1>
-    <p class="sub">
-      Bring-your-own-key endpoints. Config is written to
-      <span class="mono">{{ path }}</span>; API keys are read from the environment
-      and never stored here.
-    </p>
+    <p class="sub">Embedding accounts Queryn calls with your key. Keys are stored in <span class="mono">secrets.json</span> on this machine, readable only by you, and never included in exports.</p>
   </div>
-  {% if missing %}<span class="chip chip-warn"><b>{{ missing }}</b> keys missing</span>{% endif %}
 </header>
 
-<section class="panel">
-  <form hx-post="/providers" hx-target="#providers-table" hx-swap="outerHTML">
-    {% include "_providers_table.html" %}
-    <div class="form-foot">
-      <button type="submit" class="btn btn-primary">Save config</button>
-      <span class="faint sm">Editable: base URL and key env var. Model and dim are fixed per pipeline.</span>
-    </div>
-  </form>
-</section>
+<div class="split">
+  {% include "_providers_list.html" %}
+
+  <aside class="panel">
+    <div class="panel-head"><h2>Add a provider</h2></div>
+    <form class="form" method="post" action="/providers">
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      <label>Provider
+        <select name="kind">
+          {% for k in kinds %}<option value="{{ k }}">{{ "OpenRouter" if k == "openrouter" else k }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Nickname
+        <input name="nickname" placeholder="team openrouter" required value="{{ form.nickname if form else '' }}">
+      </label>
+      <label>API key
+        <input name="api_key" type="password" placeholder="sk-or-v1-…" autocomplete="off" required>
+      </label>
+      <button class="btn btn-primary" type="submit">Save provider</button>
+      <p class="faint sm form-note">Only OpenRouter is supported for now.
+        <a class="link-btn" href="{{ mailto('provider', page_path) }}">Request another provider</a></p>
+    </form>
+  </aside>
+</div>
 {% endblock %}

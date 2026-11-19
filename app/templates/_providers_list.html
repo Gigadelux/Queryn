@@ -1,0 +1,39 @@
+<section class="panel" id="providers-list">
+  {% if saved %}<p class="alert alert-ok flush">{{ saved }}</p>{% endif %}
+  {% if error %}<p class="alert alert-err flush">{{ error }}</p>{% endif %}
+  <div class="table-wrap">
+    <table class="jobs providers-table">
+      <thead><tr><th>Nickname</th><th>Provider</th><th>Key</th><th></th></tr></thead>
+      <tbody>
+        {% for p in providers %}
+        <tr x-data="{ edit: false }">
+          <td>
+            <span x-show="!edit">{{ p.nickname }}</span>
+            <form x-show="edit" x-cloak class="row-form" hx-post="/providers/{{ p.id }}"
+                  hx-target="#providers-list" hx-swap="outerHTML">
+              <input class="cell-input" name="nickname" value="{{ p.nickname }}" aria-label="Nickname">
+              <input class="cell-input mono" name="api_key" type="password" placeholder="new key (optional)" aria-label="New API key" autocomplete="off">
+              <button class="btn btn-sm">Save</button>
+            </form>
+          </td>
+          <td class="mono faint">{{ "OpenRouter" if p.kind == "openrouter" else p.kind }}</td>
+          <td>
+            {% if p.key_present %}<span class="mono">{{ p.key_masked }}</span>
+            {% else %}<span class="badge badge-failed">missing</span>{% endif %}
+            <span id="check-{{ p.id }}" class="sm"></span>
+          </td>
+          <td class="num nowrap">
+            <button class="link-btn" hx-post="/providers/{{ p.id }}/check" hx-target="#check-{{ p.id }}">Test key</button>
+            <button class="link-btn" @click="edit = !edit" x-text="edit ? 'Cancel' : 'Edit'">Edit</button>
+            <button class="link-btn danger" hx-post="/providers/{{ p.id }}/delete"
+                    hx-target="#providers-list" hx-swap="outerHTML"
+                    hx-confirm="Remove {{ p.nickname }} and its saved key?">Remove</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="empty">No providers yet. Add your OpenRouter account to get live model names and prices.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

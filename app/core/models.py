@@ -17,6 +17,7 @@ def utcnow() -> datetime:
 class JobStatus(str, Enum):
     QUEUED = "queued"
     RUNNING = "running"
+    PAUSED = "paused"                 # user pause, or provider/store outage — resumable
     DONE = "done"
     FAILED = "failed"
     INTERRUPTED = "interrupted"       # process died with the job mid-flight
@@ -28,20 +29,41 @@ class JobStatus(str, Enum):
 
     @property
     def is_resumable(self) -> bool:
-        return self in {JobStatus.INTERRUPTED, JobStatus.FAILED}
+        return self in {JobStatus.INTERRUPTED, JobStatus.FAILED, JobStatus.PAUSED}
+
+    @property
+    def is_live(self) -> bool:
+        """States the UI should keep watching."""
+        return self in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED}
+
+    @property
+    def is_deletable(self) -> bool:
+        return self in {JobStatus.DONE, JobStatus.CANCELLED, JobStatus.FAILED,
+                        JobStatus.INTERRUPTED}
 
 
 class Phase(str, Enum):
     QUEUED = "queued"
-    READING = "reading"              # pulling source vectors from the origin store
-    TRANSLATING = "translating"      # adapter inference, source space -> target space
-    WRITING = "writing"             # upserting translated vectors into the target store
-    VALIDATING = "validating"        # sampled cosine check against a re-embed baseline
+    READING = "reading"              # opening source collection, preparing target
+    TRANSLATING = "translating"      # adapter inference / re-embedding, source -> target
+    WRITING = "writing"              # upserting translated vectors into the target collection
+    VALIDATING = "validating"        # sampled cosine vs a real re-embed of the same text
     DONE = "done"
 
     @classmethod
     def ordered(cls) -> list["Phase"]:
         return [cls.READING, cls.TRANSLATING, cls.WRITING, cls.VALIDATING]
+
+
+class JobMode(str, Enum):
+    ADAPTER = "adapter"              # translate stored vectors with a trained ONNX adapter
+    REEMBED = "reembed"              # re-embed the stored text through the provider
+
+
+class Control(str, Enum):
+    RUN = "run"
+    PAUSE = "pause"
+    STOP = "stop"
 
 
 @dataclass
@@ -54,16 +76,34 @@ class AdapterInfo:
     architecture: str               # "linear" | "deep"
     best_test_cos: float
     source: str = "bundled"         # "hub" | "local" | "bundled"
+    installed: bool = False
+    files: dict = field(default_factory=dict)   # name -> {sha256, bytes}
 
 
 @dataclass
-class ProviderConfig:
-    name: str
+class Provider:
+    """An embedding provider account (BYOK). Only OpenRouter for now."""
+    id: str
+    kind: str                       # "openrouter"
+    nickname: str
     base_url: str
-    api_key_env: str
-    model: str
-    dim: int
-    key_present: bool = False       # derived from os.environ at read time; never the value
+    secret_ref: str                 # key into secrets.json / env var name override
+    created_at: str = ""
+    key_present: bool = False       # derived at read time; never the value
+    key_masked: str = ""
+
+
+@dataclass
+class Connection:
+    """A vector store the user administers (Qdrant / Weaviate)."""
+    id: str
+    kind: str                       # "qdrant" | "weaviate"
+    nickname: str
+    url: str
+    secret_ref: str = ""
+    created_at: str = ""
+    key_present: bool = False
+    key_masked: str = ""
 
 
 @dataclass
@@ -78,9 +118,13 @@ class Estimate:
     requests: int
     read_bytes: int
     write_bytes: int
-    est_cost_usd: float             # translation path (adapter) — near-zero; re-embed shown separately
+    est_cost_usd: float             # the chosen path (adapter: validation sample only)
     est_reembed_cost_usd: float     # what a full re-embed would cost instead
     est_seconds: float
+    tokens_per_row: float = 0.0     # measured from a sample of the source payloads
+    price_per_mtok: float | None = None   # live OpenRouter price of the target model
+    priced: bool = False            # False when the live price could not be fetched
+    sampled_rows: int = 0
 
 
 @dataclass
@@ -96,22 +140,36 @@ class ProgressEvent:
     eta_s: float | None
     cos_sample: float | None        # rolling sampled cosine during validating
     message: str = ""
+    batch_size: int = 0
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
 
     @classmethod
     def from_json(cls, line: str) -> "ProgressEvent":
-        return cls(**json.loads(line))
+        data = json.loads(line)
+        known = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass
 class Job:
     id: str
-    source_model: str
+    source_model: str               # exact provider model id, e.g. "openai/text-embedding-3-small"
     target_model: str
     rows_total: int
     adapter_pair_id: str | None
+    mode: JobMode = JobMode.ADAPTER
+    connection_id: str | None = None
+    provider_id: str | None = None
+    source_collection: str = ""
+    target_collection: str = ""
+    text_field: str = "text"
+    batch_size: int = 256
+    cursor: str | None = None       # JSON-encoded store cursor of the next unread row
+    batches_done: int = 0
+    control: Control = Control.RUN
+    retries: int = 0
     status: JobStatus = JobStatus.QUEUED
     phase: Phase = Phase.QUEUED
     rows_done: int = 0
@@ -134,3 +192,19 @@ class Job:
             return None
         end = self.finished_at or utcnow()
         return (end - self.started_at).total_seconds()
+
+
+@dataclass
+class DriftRun:
+    id: str
+    provider_id: str
+    model_id: str
+    connection_id: str
+    kind: str                       # "footprint" | "test"
+    mean_cos: float | None
+    min_cos: float | None
+    per_topic: dict
+    cost_usd: float
+    verdict: str
+    ts: str                         # when this run happened (= the new footprint's date)
+    baseline_ts: str | None = None  # date of the footprint this run was compared with

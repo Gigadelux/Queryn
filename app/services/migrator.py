@@ -1,207 +1,319 @@
-"""The migration orchestrator.
+"""The migration orchestrator — real data, batched, crash-resistant.
 
 One job runs at a time (decision §6). A background asyncio task claims the oldest
-queued job, runs it on a worker thread, and moves on. Each job:
+queued job and runs it on a worker thread:
 
-    reading  -> translating -> writing -> validating -> done
+    reading      open source/target through translate_conn, check dims, adapter
+    translating  per batch: ONNX adapter (adapter mode) | provider re-embed (reembed)
+    writing      idempotent upsert into the target collection (same ids)
+    validating   re-embed a sample of the source text with the target model and
+                 measure real cosine vs the translated vectors (adapter mode)
 
-The batch loop over `translating`+`writing` is the progress spine (rows_done goes
-0 -> rows_total); `reading` is a short prelude and `validating` a short coda that
-fills in the sampled-cosine reading. State is written three ways as it goes:
-SQLite row (coarse, queryable), `progress.jsonl` (per-batch feed), and
-`checkpoint.json` (atomic, every N batches) so an interrupted job resumes.
+Crash/outage discipline:
+  * after *every* batch the resume point (store cursor) and progress are
+    committed in one SQLite transaction — a crash loses at most the batch in
+    flight, and replaying it is harmless (upserts keyed on the same ids)
+  * store/provider calls retry with exponential backoff; if a dependency stays
+    down the job goes to PAUSED (resumable), not FAILED
+  * the job dock's pause/stop/×2/÷2 are read from the row before every batch
 """
 
 from __future__ import annotations
 
 import asyncio
-import random
+import json
+import threading
 import time
 from datetime import datetime, timezone
 
 import numpy as np
 
-from core.adapters.mock import MockAdapterRunner
-from core.checkpoint import Checkpoint
-from core.checkpoint import load as load_checkpoint
-from core.checkpoint import save as save_checkpoint
+from core import connections as connections_store
+from core import providers as providers_store
+from core.adapters.onnx import AdapterLoadError
 from core.config import Settings, get_settings
-from core.connectors.mock import MockVectorStore
-from core.models import Job, JobStatus, Phase, ProgressEvent
+from core.models import Control, Job, JobMode, JobStatus, Phase, ProgressEvent
 from core.progress import ProgressWriter
-from core.registry import Registry
+from core.registry import Registry, get_registry
+from services import pricing
+from services.connectors import translate_conn as tc
+from services.job_control import JobControl, clamp_batch
 
 
-class _Cancelled(Exception):
+class _Halt(Exception):
+    def __init__(self, status: JobStatus, reason: str | None = None) -> None:
+        super().__init__(reason or status.value)
+        self.status = status
+        self.reason = reason
+
+
+class _Fail(Exception):
     pass
 
 
 class Migrator:
-    def __init__(self, registry: Registry | None = None, settings: Settings | None = None) -> None:
+    def __init__(self, registry: Registry | None = None, settings: Settings | None = None,
+                 *, sleep=None) -> None:
         self.settings = settings or get_settings()
-        self.registry = registry or Registry(self.settings)
+        self.registry = registry or get_registry()
+        self.control = JobControl(self.registry, self.settings)
         self._task: asyncio.Task | None = None
-        self._stopping = asyncio.Event()
-        self._cancel: set[str] = set()
+        self._halt = threading.Event()          # server shutting down
+        self._sleep = sleep or (lambda s: self._halt.wait(s))
 
     # ---- lifecycle ----------------------------------------------------------
 
     def start(self) -> None:
         if self._task is None or self._task.done():
-            self._stopping.clear()
+            self._halt.clear()
             self._task = asyncio.create_task(self._loop(), name="queryn-migrator")
 
     async def stop(self) -> None:
-        self._stopping.set()
+        self._halt.set()
         if self._task is not None:
             try:
-                await asyncio.wait_for(self._task, timeout=10)
+                await asyncio.wait_for(self._task, timeout=15)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 self._task.cancel()
 
     def request_cancel(self, job_id: str) -> None:
-        self._cancel.add(job_id)
+        """Back-compat: same as the dock's ⏹."""
+        self.control.stop(job_id)
 
     async def _loop(self) -> None:
-        while not self._stopping.is_set():
+        while not self._halt.is_set():
             job = self.registry.claim_next_queued()
             if job is None:
-                try:
-                    await asyncio.wait_for(self._stopping.wait(), timeout=1.0)
-                except asyncio.TimeoutError:
-                    pass
+                await asyncio.to_thread(self._halt.wait, 1.0)
                 continue
             await asyncio.to_thread(self._run_job, job)
 
     # ---- one job ---------------------------------------------------------
 
     def run_job_blocking(self, job_id: str) -> Job:
-        """Synchronous entry point (for a future CLI `queryn migrate`)."""
+        """Synchronous entry point (tests, a future CLI `queryn migrate`)."""
         job = self.registry.get(job_id)
-        if job.status is JobStatus.QUEUED:
-            self.registry.mark_started(job_id)
+        if job.status in (JobStatus.QUEUED,) or job.status.is_resumable:
+            self.registry.update(job_id, status=JobStatus.RUNNING, control=Control.RUN,
+                                 error=None, finished_at=None)
+            if job.started_at is None:
+                self.registry.mark_started(job_id)
             job = self.registry.get(job_id)
         self._run_job(job)
         return self.registry.get(job_id)
 
     def _run_job(self, job: Job) -> None:
         reg = self.registry
-        bs = self.settings.batch_size
-        rng = np.random.default_rng(int(job.id[:8], 16))
-
-        try:
-            adapter = MockAdapterRunner.for_pair(job.source_model, job.target_model)
-        except KeyError as exc:
-            reg.mark_finished(job.id, JobStatus.FAILED, error=str(exc))
-            return
-
-        store = MockVectorStore(job.rows_total, adapter.in_dim, seed=int(job.id[:6], 16))
-        target = MockVectorStore(job.rows_total, adapter.out_dim)
-
-        cp = load_checkpoint(job.id) or Checkpoint(job_id=job.id, batch_size=bs)
-        resuming = cp.batches_done > 0
-        rows_done = cp.rows_done
-        cost = cp.cost_usd
-        total_batches = (job.rows_total + bs - 1) // bs
-
         writer = ProgressWriter(job.id)
+        state = {"rows_done": job.rows_done, "cost": job.cost_usd,
+                 "cos": job.cos_sample, "phase": Phase.READING}
         window: list[tuple[float, int]] = []
+        store: tc.TranslateConn | None = None
 
-        def emit(phase: Phase, batch_index: int, cos: float | None, msg: str = "") -> None:
+        def emit(phase: Phase, batch_index: int, msg: str = "", *, force: bool = False) -> None:
             now = time.monotonic()
-            window.append((now, rows_done))
-            del window[:-8]
+            window.append((now, state["rows_done"]))
+            del window[:-12]
             rate = 0.0
             if len(window) >= 2 and window[-1][0] > window[0][0]:
                 rate = (window[-1][1] - window[0][1]) / (window[-1][0] - window[0][0])
-            eta = (job.rows_total - rows_done) / rate if rate > 0 else None
+            total = reg.get(job.id).rows_total
+            eta = (total - state["rows_done"]) / rate if rate > 0 else None
             writer.emit(ProgressEvent(
                 job_id=job.id,
                 ts=datetime.now(timezone.utc).isoformat(),
                 phase=phase.value,
-                rows_done=rows_done,
-                rows_total=job.rows_total,
+                rows_done=state["rows_done"],
+                rows_total=total,
                 batch_index=batch_index,
                 rate_s=round(rate, 1),
-                cost_usd=round(cost, 4),
+                cost_usd=round(state["cost"], 6),
                 eta_s=round(eta, 1) if eta is not None else None,
-                cos_sample=round(cos, 4) if cos is not None else None,
+                cos_sample=round(state["cos"], 4) if state["cos"] is not None else None,
                 message=msg,
-            ))
-            reg.update(job.id, phase=phase, rows_done=rows_done, cost_usd=cost,
-                       cos_sample=cos if cos is not None else job.cos_sample)
+                batch_size=self.control.batch_size(job.id),
+            ), force=force)
 
-        def guard() -> None:
-            if job.id in self._cancel or self._stopping.is_set():
-                raise _Cancelled
+        def checkpoint_controls() -> None:
+            if self._halt.is_set():
+                raise _Halt(JobStatus.INTERRUPTED, "engine shutting down")
+            ctl = self.control.control(job.id)
+            if ctl is Control.STOP:
+                raise _Halt(JobStatus.CANCELLED)
+            if ctl is Control.PAUSE:
+                raise _Halt(JobStatus.PAUSED)
 
         try:
-            # -- reading (prelude) --
+            # -- reading -------------------------------------------------------
+            conn = connections_store.get(job.connection_id or "")
+            if conn is None:
+                raise _Fail("vector-store connection not found (was it deleted?)")
+            store = tc.TranslateConn.from_connection(conn, sleep=self._sleep,
+                                                     should_abort=self._halt.is_set)
+            provider = providers_store.get(job.provider_id) if job.provider_id else None
+            embedder = (tc.embedder_for(provider, should_abort=self._halt.is_set)
+                        if provider and provider.key_present else None)
+
+            if not store.exists(job.source_collection):
+                raise _Fail(f"source collection {job.source_collection!r} not found")
+            src_dim = store.dim(job.source_collection)
+
+            adapter = None
+            out_dim: int | None = None
+            if job.mode is JobMode.ADAPTER:
+                if not job.adapter_pair_id:
+                    raise _Fail("no adapter for this model pair — use re-embed")
+                try:
+                    adapter = tc.adapter_for(job.adapter_pair_id)
+                except AdapterLoadError as exc:
+                    raise _Fail(f"adapter {job.adapter_pair_id} is not downloaded ({exc})")
+                if src_dim is not None and src_dim != adapter.in_dim:
+                    raise _Fail(f"source vectors are dim {src_dim}, adapter "
+                                f"{adapter.pair_id} expects {adapter.in_dim}")
+                out_dim = adapter.out_dim
+            else:
+                if embedder is None:
+                    raise _Fail("re-embed needs a provider with an API key")
+
+            resuming = job.batches_done > 0
+            cursor = json.loads(job.cursor) if job.cursor else None
+            spine_done = resuming and cursor is None
+
             if not resuming:
-                reg.update(job.id, phase=Phase.READING)
-                emit(Phase.READING, 0, None, f"scanning source store · {job.source_model}")
-                for _ in range(3):
-                    guard()
-                    time.sleep(self.settings.demo_batch_delay_s * 12)
-                emit(Phase.READING, 0, None,
-                     f"{job.rows_total:,} vectors · dim {adapter.in_dim} · adapter {adapter.pair_id}")
+                total = store.count(job.source_collection)
+                if total == 0:
+                    raise _Fail(f"source collection {job.source_collection!r} is empty")
+                # Batch limits depend on the total: min 2 vectors, max half the rows.
+                reg.update(job.id, rows_total=total, phase=Phase.READING,
+                           batch_size=clamp_batch(reg.get(job.id).batch_size, total,
+                                                  self.settings))
+                emit(Phase.READING, 0,
+                     f"{job.source_collection} · {total:,} vectors · dim {src_dim} · "
+                     f"{job.mode.value}", force=True)
+            else:
+                emit(Phase.READING, job.batches_done,
+                     f"resuming after batch {job.batches_done} · {job.rows_done:,} rows done",
+                     force=True)
+            if out_dim is not None:
+                store.ensure_collection(job.target_collection, out_dim)
 
-            # -- translating + writing (spine) --
-            start_batch = cp.batches_done
-            for b, batch in enumerate(
-                store.iter_batches(bs, start_batch=start_batch), start=start_batch
-            ):
-                guard()
-                translated = adapter.translate(batch.vectors)
-                batch.vectors = translated
-                target.write_batch(batch)
+            # -- translating + writing (spine) ---------------------------------
+            b = job.batches_done
+            skipped = 0
+            while not spine_done:
+                checkpoint_controls()
+                size = self.control.batch_size(job.id)
+                batch = store.read_page(job.source_collection, cursor=cursor,
+                                        batch_size=size, text_field=job.text_field or None)
+                if batch is None or not batch.ids:
+                    break
 
-                rows_done = min(job.rows_total, (b + 1) * bs)
-                cost += len(batch.ids) / 1_000_000 * 0.002
-                time.sleep(self.settings.demo_batch_delay_s + rng.uniform(0, 0.004))
+                n_read = len(batch.ids)
+                state["phase"] = Phase.TRANSLATING
+                if adapter is not None:
+                    vectors = adapter.translate(batch.vectors)
+                else:
+                    keep = [i for i, t in enumerate(batch.texts or []) if t]
+                    skipped += len(batch.ids) - len(keep)
+                    if keep:
+                        res = embedder.embed([batch.texts[i] for i in keep], job.target_model)
+                        state["cost"] += (res.cost_usd if res.cost_usd is not None else
+                                          pricing.cost_for_tokens(job.target_model,
+                                                                  res.prompt_tokens) or 0.0)
+                        if out_dim is None:
+                            out_dim = int(res.vectors.shape[1])
+                            store.ensure_collection(job.target_collection, out_dim)
+                    batch.ids = [batch.ids[i] for i in keep]
+                    batch.payloads = [batch.payloads[i] for i in keep] if batch.payloads else None
+                    vectors = res.vectors if keep else np.zeros((0, out_dim or 1), np.float32)
 
-                phase = Phase.WRITING if (b % 2) else Phase.TRANSLATING
-                if b % 3 == 0 or b == total_batches - 1:
-                    emit(phase, b, None)
+                state["phase"] = Phase.WRITING
+                if batch.ids:
+                    batch.vectors = vectors
+                    store.upsert(job.target_collection, batch)
 
-                if (b + 1 - start_batch) % self.settings.checkpoint_every == 0:
-                    save_checkpoint(Checkpoint(
-                        job_id=job.id, batch_size=bs, batches_done=b + 1,
-                        rows_done=rows_done, cost_usd=cost, phase=phase.value,
-                    ))
+                b += 1
+                state["rows_done"] += n_read      # skipped (text-less) rows count as processed
+                cursor = batch.next_cursor
+                reg.commit_batch(job.id, rows_done=state["rows_done"], cursor=cursor,
+                                 batches_done=b, cost_usd=state["cost"],
+                                 phase=Phase.WRITING)
+                emit(Phase.WRITING if b % 2 else Phase.TRANSLATING, b,
+                     f"batch {b} · {len(batch.ids)} rows · size {size}")
+                if cursor is None:
+                    break
 
-            rows_done = job.rows_total
-            save_checkpoint(Checkpoint(
-                job_id=job.id, batch_size=bs, batches_done=total_batches,
-                rows_done=rows_done, cost_usd=cost, phase=Phase.VALIDATING.value,
-            ))
+            total = reg.get(job.id).rows_total
+            if state["rows_done"] < total and state["rows_done"] > 0:
+                # the source shrank while we ran, or rows had no vector — reconcile
+                reg.update(job.id, rows_total=state["rows_done"])
+            if skipped:
+                emit(Phase.WRITING, b, f"{skipped:,} rows had no '{job.text_field}' text "
+                                       "and were skipped", force=True)
 
-            # -- validating (coda) --
+            # -- validating -----------------------------------------------------
+            checkpoint_controls()
             reg.update(job.id, phase=Phase.VALIDATING)
-            sample_batches = max(3, total_batches // 20)
-            cos = adapter.reported_cos
-            for i in range(sample_batches):
-                guard()
-                cos = adapter.cosine_sample((i + 1) * bs, rng)
-                time.sleep(self.settings.demo_batch_delay_s * 3)
-                if i % 2 == 0 or i == sample_batches - 1:
-                    emit(Phase.VALIDATING, total_batches + i, cos,
-                         f"sampled cosine vs re-embed baseline · {cos:.4f}")
+            state["phase"] = Phase.VALIDATING
+            if job.mode is JobMode.ADAPTER:
+                self._validate(job, store, embedder, state, emit)
+            else:
+                emit(Phase.VALIDATING, b, "re-embedded with the target model — no "
+                                          "translation error to measure", force=True)
 
-            emit(Phase.DONE, total_batches + sample_batches, cos, "migration complete")
-            reg.update(job.id, cos_sample=cos)
+            emit(Phase.DONE, b, f"migration complete → {job.target_collection}", force=True)
+            reg.update(job.id, cos_sample=state["cos"], cost_usd=state["cost"])
             reg.mark_finished(job.id, JobStatus.DONE)
 
-        except _Cancelled:
-            self._cancel.discard(job.id)
-            # server shutting down -> interrupted (resumable); user cancel -> cancelled
-            status = JobStatus.INTERRUPTED if self._stopping.is_set() else JobStatus.CANCELLED
-            emit(Phase(reg.get(job.id).phase.value), -1, None, f"stopped · {status.value}")
-            reg.mark_finished(job.id, status, error=None)
-        except Exception as exc:  # noqa: BLE001 - surface any runner failure on the row
-            emit(Phase(reg.get(job.id).phase.value), -1, None, f"error · {exc}")
+        except _Halt as h:
+            if h.status is JobStatus.PAUSED:
+                reg.mark_paused(job.id, None)
+                emit(state["phase"], -1, "paused — resume to continue from the last batch",
+                     force=True)
+            else:
+                emit(state["phase"], -1, f"stopped · {h.status.value}", force=True)
+                reg.mark_finished(job.id, h.status)
+        except (tc.StoreUnavailable, tc.ProviderUnavailable) as exc:
+            msg = f"dependency unavailable — paused, resume when it's back ({exc})"
+            emit(state["phase"], -1, msg, force=True)
+            reg.mark_paused(job.id, msg)
+        except (_Fail, tc.StoreError, tc.ProviderFatal, ValueError) as exc:
+            emit(state["phase"], -1, f"error · {exc}", force=True)
+            reg.mark_finished(job.id, JobStatus.FAILED, error=str(exc))
+        except Exception as exc:  # noqa: BLE001 — surface any runner failure on the row
+            emit(state["phase"], -1, f"error · {exc!r}", force=True)
             reg.mark_finished(job.id, JobStatus.FAILED, error=repr(exc))
         finally:
             writer.close()
-            store.close()
-            target.close()
+            if store is not None:
+                store.close()
+
+    def _validate(self, job: Job, store: tc.TranslateConn, embedder, state, emit) -> None:
+        if embedder is None:
+            emit(Phase.VALIDATING, -1, "no provider key — skipped cosine validation", force=True)
+            return
+        if not job.text_field:
+            emit(Phase.VALIDATING, -1, "no text field — skipped cosine validation", force=True)
+            return
+        sample = store.read_page(job.source_collection, cursor=None,
+                                 batch_size=self.settings.validate_sample,
+                                 text_field=job.text_field)
+        if sample is None:
+            return
+        pairs = [(i, t) for i, t in zip(sample.ids, sample.texts or []) if t]
+        if not pairs:
+            emit(Phase.VALIDATING, -1, f"no '{job.text_field}' text found — skipped "
+                                       "validation", force=True)
+            return
+        translated = store.fetch(job.target_collection, [i for i, _ in pairs])
+        pairs = [(i, t) for i, t in pairs if i in translated]
+        if not pairs:
+            return
+        res = embedder.embed([t for _, t in pairs], job.target_model)
+        state["cost"] += (res.cost_usd if res.cost_usd is not None else
+                          pricing.cost_for_tokens(job.target_model, res.prompt_tokens) or 0.0)
+        cos = tc.cosine_rows(np.stack([translated[i] for i, _ in pairs]), res.vectors)
+        state["cos"] = float(np.mean(cos))
+        emit(Phase.VALIDATING, -1,
+             f"sampled cosine vs real re-embed · {state['cos']:.4f} (n={len(pairs)}, "
+             f"min {float(np.min(cos)):.4f})", force=True)

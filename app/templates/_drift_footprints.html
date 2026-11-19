@@ -1,0 +1,19 @@
+<div class="table-wrap" id="footprints">
+  <table class="jobs">
+    <thead><tr><th>Model</th><th>Provider</th><th>Footprint date</th><th>Last result</th><th class="num">Runs</th><th>Stored in</th></tr></thead>
+    <tbody>
+      {% for f in footprints %}
+      <tr>
+        <td class="mono">{{ f.model_id }}</td>
+        <td>{{ f.provider }}</td>
+        <td class="nowrap"><span class="mono">{{ f.ts | date }}</span> <span class="faint sm">{{ f.ts | ago }}</span></td>
+        <td><span class="badge badge-{{ {'stable': 'done', 'minor drift': 'paused', 'footprint saved': 'running'}.get(f.last_verdict, 'failed') }}">{{ f.last_verdict }}</span></td>
+        <td class="num mono">{{ f.runs }}</td>
+        <td class="mono faint">{{ f.collection }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="empty">No footprints yet. Run the test once to save one.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

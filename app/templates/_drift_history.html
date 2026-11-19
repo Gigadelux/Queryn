@@ -1,0 +1,21 @@
+<div class="table-wrap" id="drift-history">
+  <table class="jobs">
+    <thead><tr><th>Run</th><th>Provider</th><th>Model</th><th>Compared with footprint from</th><th>Result</th><th class="num">mean cos</th><th class="num">lowest</th><th class="num">Cost</th></tr></thead>
+    <tbody>
+      {% for r in history %}
+      <tr>
+        <td class="nowrap"><span class="mono">{{ r.ts | date }}</span></td>
+        <td>{{ r.provider }}</td>
+        <td class="mono">{{ r.model_id }}</td>
+        <td class="nowrap">{% if r.baseline_ts %}<span class="mono">{{ r.baseline_ts | date }}</span>{% else %}<span class="faint">first footprint</span>{% endif %}</td>
+        <td><span class="badge badge-{{ {'stable': 'done', 'minor drift': 'paused', 'footprint saved': 'running'}.get(r.verdict, 'failed') }}">{{ r.verdict }}</span></td>
+        <td class="num mono">{{ "%.6f"|format(r.mean_cos) if r.mean_cos is not none else "—" }}</td>
+        <td class="num mono">{{ "%.6f"|format(r.min_cos) if r.min_cos is not none else "—" }}</td>
+        <td class="num mono">{{ r.cost }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="empty">No runs yet. The first run saves a dated footprint, and every later run compares with the most recent one.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

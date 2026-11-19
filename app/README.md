@@ -1,12 +1,9 @@
-# Queryn engine (`app/`) — demo boilerplate
+# Queryn engine (`app/`)
 
-The local migration engine: translate a vector store from one embedding model's
-space into another's, using a trained adapter, without re-embedding the corpus.
-
-This is a **working scaffold with mock data**. The architecture is real — the
-state layer, the serial job runner, the module boundaries — but the pieces that
-would touch a customer's infrastructure (vector-store connectors, ONNX adapter
-inference) are synthetic so the whole thing runs end-to-end as a demo.
+The local migration engine: move a vector collection from one embedding model's
+space into another's, either by **translating** the stored vectors with a trained
+adapter (runs locally, no re-embedding) or by **re-embedding** the stored text
+through your provider.
 
 ## Run it
 
@@ -16,52 +13,72 @@ uv sync
 uv run uvicorn main:app --reload      # http://127.0.0.1:8000
 ```
 
-On first boot it seeds a few finished jobs plus one queued job; the runner picks
-the queued one up within a second or two and you can watch it stream.
+On first boot the dashboard sends you to **/setup**:
 
-- **Migrations** (`/`) — job list + a "new migration" form with a live estimate.
-- **`/jobs/{id}`** — phase stepper, the chevron progress bar, throughput / ETA /
-  cost / sampled-cosine, an event feed, and resume for interrupted jobs.
-- **Adapters** (`/adapters`) — the 49-pair v1 catalog, read from the real
-  exported `manifest.json` when present, otherwise `data/manifest.sample.json`.
-- **Providers** (`/providers`) — BYOK config written to `data/providers.yaml`;
-  API keys are read from the environment and shown only as present / missing.
+1. **Vector store**: connect your Qdrant (`http://localhost:6333`) or Weaviate
+   (`http://localhost:8080`). For local experiments without Docker, Qdrant also
+   accepts `file:///absolute/path` (embedded, one process at a time).
+2. **Provider**: an OpenRouter account (nickname + API key). It supplies live
+   model ids and prices, re-embeds text, and checks migration quality.
+3. **Adapters**: search the catalog and tick only the pairs you need (the toolbar
+   with the Download button stays at the top while you scroll). They download from
+   `huggingface.co/QuerynAi/queryn-adapter-<pair>` and are checked against the manifest's sha256.
+
+Then use **New migration**: pick the store and collection, the exact model ids, the
+method (adapter or re-embed), and optionally a drift check first. Job pages
+stream live progress and have a dock: ⏮ halves the batch, ⏯ pauses or resumes, ⏹
+stops, ⏭ doubles the batch. Batch size always stays between 2 vectors and half the
+job's total rows.
+
+**Drift test** saves a dated footprint of your provider's model, and every later run
+says which footprint date it compared with. **Settings** exports, imports (merges)
+and deletes local data.
+
+## Test it
+
+```bash
+uv run pytest                         # unit + HTTP tests, no network, no Docker
+uv run pytest -m integration          # needs QUERYN_TEST_WEAVIATE_URL (live Weaviate)
+```
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `main.py` | FastAPI app factory + lifespan (startup sweep, seed, start runner) |
-| `core/` | domain types + persistence — `registry.py` (SQLite), `progress.py` (JSONL), `checkpoint.py`, `providers.py`, `catalog.py` |
-| `core/connectors/`, `core/adapters/` | `Protocol` + a mock impl each; a real Qdrant/pgvector connector or an `onnxruntime` runner is one new file |
-| `services/migrator.py` | the serial job runner — one migration at a time, `reading → translating → writing → validating`, checkpointed |
-| `services/estimator.py` | pre-flight cost / time estimate |
-| `controllers/` | view logic — builds template context from services/core |
-| `endpoints/v1/` | FastAPI routers (pages + HTMX fragments) |
-| `helpers/` | `atomic.py` (tmp → `os.replace`), `sparkline.py` (inline SVG), `formatting.py` |
-| `templates/`, `static/` | Jinja2 + HTMX; vendored htmx / Alpine / fonts, no build step |
-| `data/` | runtime state (gitignored) + the bundled adapter manifest |
+| `main.py` | app factory + lifespan (orphan sweep → requeue interrupted jobs → start runner) |
+| `core/` | domain types + persistence: `registry.py` (SQLite v2), `secrets.py`, `providers.py`, `connections.py`, `catalog.py`, `progress.py`, `adapters/onnx.py` |
+| `services/connectors/` | `translate_conn.py` (the single facade) over `qdrant_conn.py`, `weaviate_conn.py`, `openrouter_conn.py` |
+| `services/` | `migrator.py`, `job_control.py`, `estimator.py`, `pricing.py`, `adapter_store.py`, `drift.py`, `data_admin.py` |
+| `controllers/`, `endpoints/v1/` | view logic + thin routers |
+| `templates/`, `static/` | Jinja2 + HTMX + Alpine + `queryn.js` (SSE progress, modal); no build step |
+| `data/` | bundled `manifest.sample.json` + `drift_corpus.py`; runtime state (gitignored) |
+| `tests/` | pytest; `fakes.py` holds the in-memory store / embedder / tiny ONNX adapter |
 
-## State, split by concern
+Architecture: [`../docs/architecture.md`](../docs/architecture.md). Every route:
+[`../docs/engine-endpoints.md`](../docs/engine-endpoints.md).
 
-| State | Store |
+## State
+
+| State | Where |
 |---|---|
-| job registry (list, status, timestamps, result) | `data/queryn.db` — SQLite, WAL |
-| live progress (per batch: rows, rate, cost, ETA) | `data/jobs/<id>/progress.jsonl` — append-only |
-| resume point | `data/jobs/<id>/checkpoint.json` — atomic write |
-| BYOK config | `data/providers.yaml` (never holds a secret) |
+| jobs (incl. resume cursor), providers, stores, adapters, drift history | `data/queryn.db` (SQLite, WAL) |
+| live progress | `data/jobs/<id>/progress.jsonl` |
+| API keys | `data/secrets.json` (0600, never exported) |
+| downloaded adapters | `data/adapters/<pair_id>/` |
+| OpenRouter prices | `data/pricing_cache.json` (6 h) |
 
-Delete `data/queryn.db` and `data/jobs/` to reset; they are rebuilt on next boot.
+Settings → **Delete data → Everything** resets to first-run setup. Settings →
+**Import data** merges an export zip back in (keys are never part of an export).
 
 ## Environment
 
 | Var | Default | Effect |
 |---|---|---|
-| `QUERYN_DATA_DIR` | `app/data` | where all runtime state lives (point at a volume) |
-| `QUERYN_DEMO_MODE` | `1` | `0` disables seeded jobs and the synthetic connector/adapter |
+| `QUERYN_DATA_DIR` | `app/data` | where runtime state lives (point it at a volume; in Docker use `/data`) |
+| `QUERYN_SECRET_<KIND>_<ID>` | — | overrides a stored key, e.g. for injecting keys in a container |
 
 ## Not built yet
 
-The `queryn` CLI (`migrate` / `estimate` / `adapters pull`), real vector-DB
-connectors, real ONNX inference, the Dockerfile, and the RAG advisor. See
-`../docs/CHANGELOG.md` for the roadmap.
+The `queryn` CLI, the Dockerfile (a tutorial is in `../temp/DOCKERPLAN_TUTORIAL.md`,
+which is local and gitignored), connectors beyond Qdrant/Weaviate, providers beyond
+OpenRouter, and the RAG advisor. See `../docs/CHANGELOG.md`.

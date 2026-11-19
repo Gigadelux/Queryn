@@ -1,0 +1,7 @@
+<span class="check {{ 'check-ok' if ok else 'check-err' }}" role="status">{{ message }}</span>
+{% if ok and collections %}
+<ul class="check-list mono sm">
+  {% for c in collections[:8] %}<li>{{ c.name }} · {{ "{:,}".format(c.count) }}{% if c.dim %} · dim {{ c.dim }}{% endif %}</li>{% endfor %}
+  {% if collections|length > 8 %}<li class="faint">and {{ collections|length - 8 }} more</li>{% endif %}
+</ul>
+{% endif %}

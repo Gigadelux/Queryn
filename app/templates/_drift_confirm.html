@@ -1,0 +1,37 @@
+<div class="modal-head">
+  <h2 id="modal-title">Run the drift test?</h2>
+  <button class="icon-btn" data-modal-close aria-label="Close">&times;</button>
+</div>
+<div class="modal-pad">
+  {% if error %}
+    <p class="alert alert-err">{{ error }}</p>
+    <div class="modal-foot"><button class="btn" data-modal-close>Close</button></div>
+  {% else %}
+    <p>Queryn will send {{ est.chunks }} short texts to <b>{{ provider.nickname }}</b> using <span class="mono">{{ model_id }}</span>. Your provider bills this like any other embedding request.</p>
+    {% if footprint.exists %}
+    <p class="fp-line">Compares with the footprint from <b>{{ footprint.ts | date }}</b> <span class="faint">({{ footprint.ts | ago }})</span>. This run then becomes the new footprint.</p>
+    {% elif footprint.error %}
+    <p class="fp-line faint">Couldn't check for an earlier footprint: {{ footprint.error }}</p>
+    {% else %}
+    <p class="fp-line">No footprint yet for this model and provider. This first run saves one, dated today, for later runs to compare with.</p>
+    {% endif %}
+    <dl class="kv cost-box">
+      <dt>tokens</dt><dd>~{{ "{:,}".format(est.tokens) }}</dd>
+      <dt>price</dt><dd>{% if est.priced %}${{ "%.4f"|format(est.price_per_mtok) }} per million tokens{% else %}not listed by OpenRouter{% endif %}</dd>
+      <dt>estimated cost</dt><dd><b>{{ cost }}</b></dd>
+      <dt>saved to</dt><dd>{{ connection.nickname }} · {{ collection }}</dd>
+    </dl>
+    <p class="faint sm">The same model can return slightly different vectors when OpenRouter routes it to a different upstream host. Compare runs from the same provider account. Prices are live from OpenRouter and can change.</p>
+    <form hx-post="/drift/run" hx-target="#drift-result" hx-indicator="#drift-busy"
+          x-data="{ busy: false }" @submit="busy = true" @htmx:after-request="busy = false; $el.closest('dialog').close()">
+      <input type="hidden" name="provider_id" value="{{ provider.id }}">
+      <input type="hidden" name="model_id" value="{{ model_id }}">
+      <input type="hidden" name="connection_id" value="{{ connection.id }}">
+      <div class="modal-foot">
+        <span id="drift-busy" class="htmx-indicator faint sm">Embedding {{ est.chunks }} texts…</span>
+        <button type="button" class="btn" data-modal-close>Cancel</button>
+        <button type="submit" class="btn btn-primary btn-inline" :disabled="busy">Continue and pay {{ cost }}</button>
+      </div>
+    </form>
+  {% endif %}
+</div>

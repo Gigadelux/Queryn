@@ -17,9 +17,9 @@ Queryn is open source, released under the Apache 2.0 license (see [`LICENSE`](LI
 | Part | Purpose |
 |---|---|
 | [`Adapters/`](#adapters--data-gathering--model-training) | Data gathering and per-model-pair mapper training — builds Layer 0 and produces the trained checkpoints the engine loads. |
-| [`app/`](#engine-app) | The Queryn engine itself — the local, credentialed program customers run. **Pre-development.** |
+| [`app/`](#engine-app) | The Queryn engine: the local, credentialed program customers run. Migrates Qdrant / Weaviate collections between embedding models with a trained adapter or by re-embedding, and runs a drift test on your provider's models. **v0.2.1, working.** |
 
-Deeper technical documentation lives in [`docs/`](docs/): [`docs/Adapters.md`](docs/Adapters.md) covers data gathering, architecture research, and how to train Adapters on other datasets, in more depth than this file; [`docs/CHANGELOG.md`](docs/CHANGELOG.md) tracks the roadmap.
+Deeper technical documentation lives in [`docs/`](docs/): [`docs/architecture.md`](docs/architecture.md) is the whole-project map, [`docs/engine-endpoints.md`](docs/engine-endpoints.md) lists every engine route, [`docs/Adapters.md`](docs/Adapters.md) covers data gathering, architecture research, and how to train Adapters on other datasets, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) tracks shipped work and the roadmap.
 
 The system has three product layers:
 
@@ -27,7 +27,9 @@ The system has three product layers:
 - **Layer 1 — Regex Enrichment.** Deterministic, regex-based signals attached to every chunk at inference time: code detection, URL/identifier presence, path patterns. Output is a `RETRIEVAL_HINT` (`"BM25"` or `"vector"`) the customer's own retrieval stack can act on directly. Auditable, reproducible, zero LLM cost.
 - **Layer 2 — Domain Adapters (Phase 2).** Fine-tuned per-customer mappers trained on the customer's own corpus, delivering materially better translation fidelity than the general-purpose model for specialized domains (legal, medical, finance, code).
 
-**Tech stack:** Python · PyTorch · Streamlit (engine GUI) · PyArrow / Parquet · OpenRouter (embedding API) · FastEmbed / ONNX (local inference) · pandas · tiktoken
+**Tech stack:**
+- **Adapters:** Python · PyTorch · PyArrow / Parquet · pandas · tiktoken · OpenRouter (embedding API) · FastEmbed
+- **Engine:** FastAPI · Jinja2 + HTMX + Alpine (no JS build step) · SQLite · onnxruntime · qdrant-client · weaviate-client · Hugging Face Hub · OpenRouter
 
 ---
 
@@ -227,15 +229,42 @@ OPENROUTER_API_KEY=sk-or-v1-...
 
 ## Engine (`app/`)
 
-**Status: pre-development.** `app/` is scaffolded but not yet functional — `main.py`, `controllers/`, `services/migrator.py`, `core/adapters/`, and `core/connectors/` exist as empty stubs.
+**Status: working (v0.2.1).** A local FastAPI app with a server-rendered dashboard. It
+runs against **your own** vector store and **your own** provider account. Nothing is hosted.
 
-Planned structure:
+```bash
+cd app
+uv sync
+uv run uvicorn main:app        # http://127.0.0.1:8000 → first-run setup
+uv run pytest                  # 110 tests, no network, no Docker
+```
 
-- **GUI** — a basic interface built with **Streamlit**.
-- **Adapters** (`core/adapters/`) — pair-to-pair translators: load a trained checkpoint from `Adapters/models/` and translate a single embedding from model A's space into model B's space.
-- **Connectors** (`core/connectors/`) — vector database connectors: read and write embeddings against a customer's own vector DB.
+What it does:
 
-This is the local, credentialed program described in the [Project Abstract](#project-abstract) above — not a hosted API.
+- **Migrations.** Pick a Qdrant or Weaviate collection, the exact model ids (from OpenRouter's
+  live list), and a method:
+  - **Adapter:** translate the stored vectors locally with a trained ONNX adapter. No
+    re-embedding; the provider is only used to check quality on a 64-row sample.
+  - **Re-embed:** send the stored text through your provider's target model.
+
+  Results go to a new collection next to the source. The source is never modified.
+- **Crash- and outage-resistant.** Every batch commits the store cursor and progress in one
+  SQLite transaction, and upserts reuse the source IDs. A killed process resumes exactly
+  where it stopped. A store or provider outage pauses the job instead of failing it.
+- **Job dock.** Pause / resume / stop, and halve or double the batch size while it runs.
+  Batches stay between 2 vectors and half the job's rows. Live progress streams over SSE.
+- **Adapters on demand.** Search the catalog and download only the pairs you need from
+  [Hugging Face](https://huggingface.co/QuerynAi). Each file is checked against the
+  manifest's sha256.
+- **Live pricing.** Pre-flight estimates read a sample of the source and use OpenRouter's
+  current prices.
+- **Drift test.** Embeds a frozen 100-text corpus (10 topics) and compares it with your last
+  **dated footprint**, giving per-topic cosine and a verdict. Footprints are stored in your own vector DB.
+- **Settings.** Export, import (merge) and delete local data. API keys are stored
+  locally (`data/secrets.json`, 0600) and never exported.
+
+Only OpenRouter is supported as a provider for now; the app has a link to request others.
+How it's built: [`docs/architecture.md`](docs/architecture.md) · [`app/README.md`](app/README.md).
 
 ---
 

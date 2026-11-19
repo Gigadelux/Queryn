@@ -1,19 +1,36 @@
-<div id="preview" class="preview {{ 'preview-ok' if preview.has_adapter else 'preview-warn' }}">
-  {% if preview.has_adapter %}
-  <p class="preview-head">
-    <span class="mono">{{ preview.pair_id }}</span>
-    <span class="badge badge-done">cos {{ preview.adapter_cos }}</span>
-  </p>
-  {% else %}
-  <p class="preview-head">
-    <span class="mono">{{ preview.pair_id }}</span>
-    <span class="badge badge-failed">no adapter · re-embed</span>
-  </p>
+{% if p.error %}
+<p class="faint sm preview-empty">{{ p.error }}</p>
+{% else %}
+<div class="preview {{ 'preview-ok' if (p.mode == 'reembed' or (p.adapter and p.installed)) else 'preview-warn' }}">
+  <div class="preview-head">
+    {% if p.mode == 'adapter' %}
+      {% if not p.adapter %}
+        <span>No trained adapter for this pair. Switch to re-embed.</span>
+      {% elif not p.installed %}
+        <span>Adapter <span class="mono">{{ p.pair_id }}</span> isn't downloaded yet.</span>
+        <button type="button" class="btn btn-sm" hx-post="/adapters/download"
+                hx-vals='{"pair_id": "{{ p.pair_id }}", "compact": "1"}' hx-params="pair_id,compact"
+                hx-target="#preview-dl" hx-indicator="#preview-dl">Download adapter</button>
+      {% else %}
+        <span class="mono">{{ p.pair_id }}</span>
+        <span class="badge badge-done">held-out cos {{ p.est.adapter_cos }}</span>
+      {% endif %}
+    {% else %}
+      <span>Re-embedding with <span class="mono">{{ p.est.price }}</span></span>
+    {% endif %}
+  </div>
+  <div id="preview-dl" class="sm faint"></div>
+  {% if p.mode == 'adapter' and p.adapter and not p.est.dim_ok %}
+  <p class="alert alert-err">The collection's vectors are dim {{ p.est.in_dim }}, but this adapter expects {{ p.adapter.in_dim }}. Check the source model.</p>
   {% endif %}
-  <ul class="preview-facts mono">
-    <li>dims <b>{{ preview.in_dim }} &rarr; {{ preview.out_dim }}</b></li>
-    <li>batches <b>{{ preview.requests }}</b></li>
-    <li>eta <b>{{ preview.eta }}</b></li>
-    <li>cost <b>{{ preview.adapter_cost }}</b> <s>{{ preview.reembed_cost }}</s></li>
-  </ul>
+  <dl class="preview-facts mono">
+    <div><dt>rows</dt><dd>{{ p.est.rows }}</dd></div>
+    <div><dt>dims</dt><dd>{{ p.est.in_dim }} &rarr; {{ p.est.out_dim }}</dd></div>
+    <div><dt>tokens/row</dt><dd>{{ p.est.tokens_per_row }} <small>(from {{ p.est.sampled }} rows)</small></dd></div>
+    <div><dt>time</dt><dd>~{{ p.est.eta }}</dd></div>
+    <div><dt>this job</dt><dd>{{ p.est.cost }}</dd></div>
+    <div><dt>full re-embed</dt><dd>{% if p.mode == 'adapter' %}<s>{{ p.est.reembed_cost }}</s>{% else %}{{ p.est.reembed_cost }}{% endif %}</dd></div>
+  </dl>
+  <p class="faint sm">Writes to <span class="mono">{{ p.target_collection }}</span>. The source collection isn't changed. Prices are live from OpenRouter.</p>
 </div>
+{% endif %}

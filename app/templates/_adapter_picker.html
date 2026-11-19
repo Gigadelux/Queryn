@@ -1,0 +1,59 @@
+{# Adapter picker: sticky toolbar (search · filter · selected count · Download)
+   above the catalog table. Used by /adapters (HTMX swap of the table body) and
+   by /setup step 3 (plain POST, then `picker_next`). Filtering is client-side. #}
+<form class="picker" method="post" action="/adapters/download"
+      {% if not picker_next %}hx-post="/adapters/download" hx-target="#adapters-body" hx-swap="outerHTML" hx-indicator="#dl-busy"{% endif %}
+      x-data="{
+        q: '', show: 'all', n: 0,
+        count() { this.n = this.$root.querySelectorAll('input[name=pair_id]:checked').length },
+        visible(el) {
+          const d = el.dataset;
+          if (this.show === 'available' && d.installed === '1') return false;
+          if (this.show === 'installed' && d.installed !== '1') return false;
+          const terms = this.q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+          return terms.every(t => d.q.includes(t));
+        },
+        selectVisible() {
+          this.$root.querySelectorAll('tr[data-q]').forEach(tr => {
+            const box = tr.querySelector('input[name=pair_id]');
+            if (box && this.visible(tr)) box.checked = true;
+          });
+          this.count();
+        },
+        clear() { this.$root.querySelectorAll('input[name=pair_id]').forEach(b => b.checked = false); this.count() }
+      }"
+      @change="count()" @htmx:after-swap.window="count()">
+  {% if picker_next %}<input type="hidden" name="next" value="{{ picker_next }}">{% endif %}
+
+  <div class="picker-bar" role="search">
+    <input type="search" class="text-input picker-search" x-model="q"
+           placeholder="Search models, e.g. ada bge or qwen"
+           aria-label="Search adapters" @keydown.enter.prevent>
+    <div class="seg-mini" role="radiogroup" aria-label="Show">
+      <label><input type="radio" value="all" x-model="show"> All</label>
+      <label><input type="radio" value="available" x-model="show"> Not downloaded</label>
+      <label><input type="radio" value="installed" x-model="show"> Downloaded</label>
+    </div>
+    <div class="picker-actions">
+      <button type="button" class="link-btn" @click="selectVisible()">Select shown</button>
+      <button type="button" class="link-btn" x-show="n" x-cloak @click="clear()">Clear</button>
+      <span id="dl-busy" class="htmx-indicator faint sm">Downloading…</span>
+      <button type="submit" class="btn btn-primary btn-inline" :disabled="n === 0"
+              x-text="n ? `Download ${n}` : 'Download'">Download</button>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="table-wrap">
+      <table class="jobs adapters-table">
+        <thead>
+          <tr>
+            <th></th><th>From</th><th>To</th><th class="num">dims</th><th>arch</th>
+            <th>held-out cosine</th><th class="num">cos</th><th class="num">size</th><th></th>
+          </tr>
+        </thead>
+        {% include "_adapters_table.html" %}
+      </table>
+    </div>
+  </section>
+</form>

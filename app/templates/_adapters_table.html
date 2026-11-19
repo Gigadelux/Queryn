@@ -1,15 +1,38 @@
-<tbody>
+<tbody id="adapters-body">
+  {% if saved or error %}
+  <tr><td colspan="9">
+    {% if saved %}<p class="alert alert-ok flush">{{ saved }}</p>{% endif %}
+    {% if error %}<p class="alert alert-err flush">{{ error }}</p>{% endif %}
+  </td></tr>
+  {% endif %}
   {% for a in adapters %}
-  <tr>
-    <td class="mono">{{ a.pair_id }}</td>
-    <td class="mono">{{ a.source }}</td>
-    <td class="mono">{{ a.target }}</td>
+  <tr class="{{ 'row-installed' if a.installed }}"
+      data-q="{{ (a.pair_id ~ ' ' ~ a.source ~ ' ' ~ a.target ~ ' ' ~ (a.source_id or '') ~ ' ' ~ (a.target_id or '') ~ ' ' ~ a.arch) | lower }}"
+      data-installed="{{ '1' if a.installed else '0' }}" x-show="visible($el)">
+    <td class="check-cell">
+      {% if not a.installed %}
+      <input type="checkbox" name="pair_id" value="{{ a.pair_id }}" aria-label="Download {{ a.pair_id }}">
+      {% endif %}
+    </td>
+    <td class="mono" title="{{ a.source_id or 'local model' }}">{{ a.source }}</td>
+    <td class="mono" title="{{ a.target_id or 'local model' }}">{{ a.target }}</td>
     <td class="num mono faint">{{ a.in_dim }}&rarr;{{ a.out_dim }}</td>
     <td><span class="badge badge-arch-{{ a.arch }}">{{ a.arch }}</span></td>
-    <td>
-      <div class="minibar band-{{ a.band }}"><span style="width: {{ a.cos_pct }}%"></span></div>
-    </td>
+    <td><div class="minibar band-{{ a.band }}"><span style="width: {{ a.cos_pct }}%"></span></div></td>
     <td class="num mono">{{ a.cos }}</td>
+    <td class="num mono faint">{{ a.size }}</td>
+    <td class="num nowrap">
+      {% if a.installed %}
+        <span class="badge badge-done">downloaded</span>
+        <button type="button" class="link-btn danger" hx-post="/adapters/{{ a.pair_id }}/remove"
+                hx-target="#adapters-body" hx-swap="outerHTML">Remove</button>
+      {% else %}
+        <a class="link-btn" href="https://huggingface.co/{{ a.repo }}" target="_blank" rel="noopener">Model card</a>
+      {% endif %}
+    </td>
   </tr>
   {% endfor %}
+  <tr class="picker-empty" x-show="![...$root.querySelectorAll('tr[data-q]')].some(tr => visible(tr))" x-cloak>
+    <td colspan="9" class="empty">No adapters match. Try a model name like <span class="mono">bge</span> or <span class="mono">qwen</span>.</td>
+  </tr>
 </tbody>

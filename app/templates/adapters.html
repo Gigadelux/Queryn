@@ -4,32 +4,14 @@
 {% block content %}
 <header class="page-head">
   <div>
-    <h1>Adapter catalog</h1>
-    <p class="sub">
-      Manifest <span class="mono">{{ meta.version }}</span> ·
-      {{ stats.count }} directed pairs · opset {{ meta.onnx_opset }} ·
-      loaded from {{ source_label }}
-    </p>
+    <h1>Adapters</h1>
+    <p class="sub">Trained translators between two embedding models, one per direction. Download only the pairs you need. Each comes from its own Hugging Face repo and is checked against the manifest checksum.</p>
   </div>
   <div class="stat-chips">
-    <span class="chip"><b>{{ stats.mean_cos }}</b> mean cos</span>
-    <span class="chip"><b>{{ stats.linear }}</b> linear</span>
-    <span class="chip"><b>{{ stats.deep }}</b> deep</span>
+    <span class="chip"><b>{{ stats.installed }}</b> of {{ stats.count }} downloaded</span>
+    <span class="chip"><b>{{ stats.mean_cos }}</b> mean held-out cos</span>
   </div>
 </header>
 
-<section class="panel">
-  <div class="table-wrap">
-    <table class="jobs adapters-table">
-      <thead>
-        <tr>
-          <th>Pair</th><th>Source</th><th>Target</th>
-          <th class="num">dims</th><th>arch</th>
-          <th>held-out cosine</th><th class="num">cos</th>
-        </tr>
-      </thead>
-      {% include "_adapters_table.html" %}
-    </table>
-  </div>
-</section>
+{% include "_adapter_picker.html" %}
 {% endblock %}

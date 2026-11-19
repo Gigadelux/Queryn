@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Settings · Queryn{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="sub">Everything below works on this machine's local data. Collections in your vector stores are never changed from here.</p>
+  </div>
+</header>
+
+<section class="panel settings">
+  <div class="set-row set-row-meta">
+    <div class="set-copy">
+      <h2>Local data</h2>
+      <p class="mono path">{{ data_dir }}</p>
+    </div>
+    <ul class="set-counts">
+      <li><b class="mono">{{ counts.jobs }}</b> jobs</li>
+      <li><b class="mono">{{ counts.drift_runs }}</b> drift runs</li>
+      <li><b class="mono">{{ counts.providers }}</b> providers</li>
+      <li><b class="mono">{{ counts.connections }}</b> vector stores</li>
+      <li><b class="mono">{{ counts.adapters_installed }}</b> adapters</li>
+    </ul>
+  </div>
+
+  <div class="set-row">
+    <div class="set-copy">
+      <h2>Export data</h2>
+      <p>A zip with the job database, each job's event feed, drift history, and provider and vector-store settings. API keys are never included.</p>
+    </div>
+    <div class="set-action">
+      <a class="btn btn-primary btn-inline" href="/settings/export" download>Download export</a>
+    </div>
+  </div>
+
+  <div class="set-row" id="import">
+    <div class="set-copy">
+      <h2>Import data</h2>
+      <p>Merge an export from this or another machine. Records you already have are kept. Unfinished jobs arrive paused, and provider keys must be pasted again.</p>
+      {% if import_saved %}<p class="alert alert-ok">{{ import_saved }}</p>{% endif %}
+      {% if import_error %}<p class="alert alert-err">{{ import_error }}</p>{% endif %}
+    </div>
+    <form class="set-action" method="post" action="/settings/import" enctype="multipart/form-data"
+          x-data="{ name: '' }">
+      <label class="file-pick">
+        <input type="file" name="file" accept=".zip,application/zip" required
+               @change="name = $event.target.files[0]?.name || ''">
+        <span class="btn" x-text="name ? 'Change file' : 'Choose export zip'">Choose export zip</span>
+        <span class="file-name mono" x-text="name" x-show="name" x-cloak></span>
+      </label>
+      <button class="btn btn-primary btn-inline" type="submit" :disabled="!name">Import</button>
+    </form>
+  </div>
+
+  <div class="set-row set-row-danger" id="delete">
+    <div class="set-copy">
+      <h2>Delete data</h2>
+      <p>Removes the selected data from this machine. Migrated collections and drift footprints in your vector stores stay where they are.</p>
+      {% if saved %}<p class="alert alert-ok">{{ saved }}</p>{% endif %}
+      {% if error %}<p class="alert alert-err">{{ error }}</p>{% endif %}
+    </div>
+    <form class="set-action set-delete" method="post" action="/settings/delete"
+          x-data="{ typed: '', picked: 0 }"
+          @change="picked = $el.querySelectorAll('input[name=scope]:checked').length">
+      <fieldset class="choice-list">
+        <legend class="sr-only">What to delete</legend>
+        <label><input type="checkbox" name="scope" value="jobs"> Jobs and their event feeds <span class="faint">{{ counts.jobs }}</span></label>
+        <label><input type="checkbox" name="scope" value="drift"> Drift history <span class="faint">{{ counts.drift_runs }}</span></label>
+        <label><input type="checkbox" name="scope" value="adapters"> Downloaded adapters <span class="faint">{{ counts.adapters_installed }}</span></label>
+        <label><input type="checkbox" name="scope" value="accounts"> Providers, vector stores and saved keys</label>
+        <label><input type="checkbox" name="scope" value="all"> Everything, back to first-run setup</label>
+      </fieldset>
+      <div class="confirm-row">
+        <input name="confirm" x-model="typed" autocomplete="off" class="text-input mono"
+               placeholder='Type "delete" to confirm' aria-label='Type "delete" to confirm'>
+        <button class="btn btn-danger" type="submit"
+                :disabled="!picked || typed.trim().toLowerCase() !== 'delete'">Delete selected</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<p class="faint sm settings-foot">Something not working, or missing a feature?
+  <a class="link-btn" href="{{ mailto('bug', page_path) }}">Email a report</a></p>
+{% endblock %}

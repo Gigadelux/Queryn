@@ -1,0 +1,8 @@
+<div class="notice">
+  <h3>No provider found</h3>
+  <p>{{ why or "Add an OpenRouter account with an API key to continue." }}</p>
+  <div class="notice-actions">
+    <a class="btn btn-primary btn-inline" href="/providers?next={{ (next or page_path) | urlencode }}">Set up a provider</a>
+    <a class="link-btn" href="{{ mailto('provider', page_path) }}">Need a provider other than OpenRouter?</a>
+  </div>
+</div>

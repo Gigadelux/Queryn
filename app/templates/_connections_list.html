@@ -1,0 +1,26 @@
+<section class="panel" id="connections-list">
+  {% if saved %}<p class="alert alert-ok flush">{{ saved }}</p>{% endif %}
+  {% if error %}<p class="alert alert-err flush">{{ error }}</p>{% endif %}
+  <div class="table-wrap">
+    <table class="jobs">
+      <thead><tr><th>Nickname</th><th>Type</th><th>URL</th><th>Key</th><th></th></tr></thead>
+      <tbody>
+        {% for c in connections %}
+        <tr>
+          <td>{{ c.nickname }}</td>
+          <td class="mono faint">{{ c.kind }}</td>
+          <td class="mono">{{ c.url }}</td>
+          <td class="mono faint">{{ c.key_masked or "none" }}</td>
+          <td class="num">
+            <button class="link-btn danger" hx-post="/connections/{{ c.id }}/delete"
+                    hx-target="#connections-list" hx-swap="outerHTML"
+                    hx-confirm="Forget {{ c.nickname }}? Nothing in the store itself is deleted.">Remove</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="empty">No stores connected. Add the Qdrant or Weaviate instance that holds your vectors.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

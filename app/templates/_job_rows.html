@@ -1,12 +1,13 @@
-<tbody{% if any_active %} hx-get="/jobs/_rows" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+<tbody{% if any_active %} hx-get="/jobs/_rows" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% for j in jobs %}
   <tr class="row-status-{{ j.status }}" onclick="location.href='/jobs/{{ j.id }}'">
     <td>
       <span class="mono jid">{{ j.id }}</span>
       <span class="badge badge-{{ j.status }}">{{ j.status }}</span>
     </td>
+    <td class="mono">{{ j.collection or "—" }}</td>
     <td class="mono nowrap">{{ j.source }} <span class="arrow">&rsaquo;</span> {{ j.target }}</td>
-    <td class="mono faint">{{ j.adapter }}</td>
+    <td class="mono faint nowrap">{{ j.method or "—" }}</td>
     <td>
       <div class="minibar" title="{{ j.rows_done }} / {{ j.rows_total }}">
         <span style="width: {{ j.pct }}%"></span>
@@ -18,6 +19,8 @@
     <td class="num mono faint">{{ j.duration }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="7" class="empty">No migrations yet. Queue one on the right.</td></tr>
+  <tr><td colspan="8" class="empty">
+    No migrations yet. <button class="link-btn" data-modal-src="/jobs/_new">Start one</button>
+  </td></tr>
   {% endfor %}
 </tbody>

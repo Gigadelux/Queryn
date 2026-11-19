@@ -5,11 +5,9 @@ job API. One serial background runner (`services.migrator.Migrator`) drains the
 queue. Run it with:
 
     uv run uvicorn main:app --reload
-    # or
-    python -m app            # (from the repo root)
 
-State lives under `QUERYN_DATA_DIR` (default `app/data`). `QUERYN_DEMO_MODE=0`
-turns off the synthetic connector/adapter and the seeded jobs.
+State lives under `QUERYN_DATA_DIR` (default `app/data`). On first boot (no jobs,
+no connections) the dashboard sends you to /setup.
 """
 
 from __future__ import annotations
@@ -23,9 +21,8 @@ from fastapi.staticfiles import StaticFiles
 
 from core import __version__
 from core.config import get_settings
-from core.registry import Registry
+from core.registry import get_registry
 from endpoints.v1.router import api_router
-from services.demo_seed import seed_if_empty
 from services.migrator import Migrator
 
 log = logging.getLogger("queryn")
@@ -35,32 +32,31 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    registry = Registry(settings)
+    registry = get_registry()
 
+    # Crash recovery: jobs that were mid-flight when the process died resume from
+    # the cursor committed with their last batch.
     orphaned = registry.mark_orphans_interrupted()
+    for job_id in orphaned:
+        registry.requeue(job_id)
     if orphaned:
-        log.warning("marked %d orphaned job(s) interrupted: %s", len(orphaned), orphaned)
-
-    if settings.demo_mode:
-        seeded = seed_if_empty()
-        if seeded:
-            log.info("seeded %d demo job(s)", len(seeded))
+        log.warning("resuming %d interrupted job(s): %s", len(orphaned), orphaned)
 
     migrator = Migrator(registry=registry, settings=settings)
     migrator.start()
     app.state.settings = settings
     app.state.registry = registry
     app.state.migrator = migrator
-    log.info("queryn %s serving · data_dir=%s · demo=%s",
-             __version__, settings.data_dir, settings.demo_mode)
+    log.info("queryn %s serving · data_dir=%s", __version__, settings.data_dir)
     try:
         yield
     finally:
         await migrator.stop()
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Queryn Engine", version=__version__, lifespan=lifespan)
+def create_app(*, start_runner: bool = True) -> FastAPI:
+    app = FastAPI(title="Queryn Engine", version=__version__,
+                  lifespan=lifespan if start_runner else None)
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     app.include_router(api_router)
 

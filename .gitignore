@@ -16,3 +16,10 @@ app/data/queryn.db-wal
 app/data/queryn.db-shm
 app/data/jobs/
 app/data/providers.yaml
+app/data/secrets.json
+app/data/adapters/
+app/data/pricing_cache.json
+*.tmp
+
+# local working notes / tutorials
+temp/

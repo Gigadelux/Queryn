@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Drift test · Queryn{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Drift test</h1>
+    <p class="sub">Embeds the same {{ chunk_count }} fixed texts ({{ topics|length }} topics) and compares the result with the last run. If the vectors changed, your provider changed the model underneath you, and new embeddings won't match the ones already in your store.</p>
+  </div>
+</header>
+
+{% if not providers %}
+  <section class="panel"><div class="modal-pad">
+    {% with why = "The drift test embeds its texts through your provider, so it needs an OpenRouter account with a key.", next = "/drift" %}{% include "_no_provider.html" %}{% endwith %}
+  </div></section>
+{% elif not connections %}
+  <section class="panel"><div class="modal-pad"><div class="notice">
+    <h3>No vector store connected</h3>
+    <p>Footprints are saved in your own Qdrant or Weaviate, so connect one first.</p>
+    <div class="notice-actions"><a class="btn btn-primary btn-inline" href="/connections">Connect a vector store</a></div>
+  </div></div></section>
+{% else %}
+<div class="split">
+  <section class="panel">
+    <div class="panel-head"><h2>Run</h2></div>
+    <form class="form" id="drift-form" hx-get="/drift/_confirm" hx-target="#modal-body">
+      <label>Provider
+        <select name="provider_id">{% for p in providers %}<option value="{{ p.id }}">{{ p.nickname }}</option>{% endfor %}</select>
+      </label>
+      <label>Model
+        <input name="model_id" list="drift-models" required class="mono" placeholder="openai/text-embedding-3-small" autocomplete="off">
+        <datalist id="drift-models">{% for m in models %}<option value="{{ m }}"></option>{% endfor %}</datalist>
+      </label>
+      <label>Save footprints in
+        <select name="connection_id">{% for c in connections %}<option value="{{ c.id }}">{{ c.nickname }} ({{ c.kind }})</option>{% endfor %}</select>
+      </label>
+      <button class="btn btn-primary" type="submit">Run drift test</button>
+      <p class="faint sm form-note">You'll see the cost before anything is sent.</p>
+    </form>
+    <div id="drift-result"></div>
+  </section>
+
+  <aside class="panel">
+    <div class="panel-head"><h2>How to read it</h2></div>
+    <dl class="kv legend">
+      <dt>stable</dt><dd>Every text came back within 0.9999 cosine of the last footprint.</dd>
+      <dt>minor drift</dt><dd>Average cosine is at least 0.99. Usually numeric noise from a different upstream host.</dd>
+      <dt>drifted</dt><dd>The model changed. Re-embed or migrate before mixing new vectors with old ones.</dd>
+    </dl>
+  </aside>
+</div>
+
+<section class="panel history-panel" id="footprints-panel"
+         hx-get="/drift/_history" hx-trigger="drift-history from:body" hx-select="#footprints" hx-target="#footprints" hx-swap="outerHTML">
+  <div class="panel-head"><h2>Saved footprints</h2></div>
+  {% include "_drift_footprints.html" %}
+</section>
+
+<section class="panel history-panel" hx-get="/drift/_history" hx-trigger="drift-history from:body" hx-select="#drift-history" hx-target="#drift-history" hx-swap="outerHTML">
+  <div class="panel-head"><h2>Run history</h2></div>
+  {% include "_drift_history.html" %}
+</section>
+{% endif %}
+{% endblock %}

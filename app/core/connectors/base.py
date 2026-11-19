@@ -1,16 +1,19 @@
 """Vector-store connector contract.
 
-A real implementation (Qdrant, pgvector, Pinecone, Weaviate, …) is one new file
-next to `mock.py` implementing this Protocol — nothing else in the engine
-changes. Batches are keyed by the store's own IDs so a translated vector is
-upserted back onto the same row.
+Real implementations live in `services/connectors/` (Qdrant, Weaviate) and are
+reached only through the unified facade `services/connectors/translate_conn.py`.
+
+Iteration is *cursor-based*, not batch-index-based: the job dock can double or
+halve the batch size mid-run, so "batch 37" means nothing across a restart. The
+cursor is an opaque JSON-safe value (a Qdrant scroll offset, a Weaviate `after`
+UUID) persisted on the job row after every committed batch.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -19,20 +22,48 @@ import numpy as np
 class VectorBatch:
     ids: list[str]
     vectors: np.ndarray            # shape (len(ids), dim), float32
+    texts: list[str | None] | None = None
+    payloads: list[dict] | None = None
+    next_cursor: Any = None        # cursor to resume *after* this batch; None = end
+
+
+@dataclass
+class CollectionInfo:
+    name: str
+    count: int
+    dim: int | None
+    extra: dict = field(default_factory=dict)
 
 
 @runtime_checkable
 class VectorStoreConnector(Protocol):
-    dim: int
+    def ping(self) -> bool: ...
 
-    def count(self) -> int:
-        """Total vectors to migrate."""
+    def list_collections(self) -> list[CollectionInfo]: ...
 
-    def iter_batches(self, batch_size: int, *, start_batch: int = 0) -> Iterator[VectorBatch]:
-        """Yield source vectors in a stable order. `start_batch` skips ahead for resume."""
+    def count(self, collection: str) -> int: ...
 
-    def write_batch(self, batch: VectorBatch) -> None:
-        """Upsert translated vectors into the target store."""
+    def dim(self, collection: str) -> int | None: ...
 
-    def close(self) -> None:  # pragma: no cover - trivial
-        ...
+    def sample_payloads(self, collection: str, field: str, n: int = 200) -> list[str]: ...
+
+    def iter_batches(
+        self,
+        collection: str,
+        *,
+        cursor: Any,
+        batch_size: Callable[[], int],
+        text_field: str | None,
+    ) -> Iterator[VectorBatch]: ...
+
+    def ensure_collection(self, name: str, dim: int) -> None: ...
+
+    def upsert(self, collection: str, batch: VectorBatch) -> None: ...
+
+    def fetch(self, collection: str, ids: list[str]) -> dict[str, np.ndarray]: ...
+
+    def fetch_payload(self, collection: str, point: str) -> dict | None: ...
+
+    def delete_collection(self, name: str) -> None: ...
+
+    def close(self) -> None: ...

@@ -1,0 +1,32 @@
+{% if error %}
+<p class="alert alert-err drift-out">{{ error }}</p>
+{% elif run.kind == "footprint" %}
+<div class="drift-out verdict verdict-saved">
+  <h3>Footprint saved</h3>
+  <p class="fp-dates"><span>Footprint date</span><b>{{ run.ts | date }}</b></p>
+  <p>{{ run.model_id }} is now recorded in <span class="mono">{{ collection }}</span>. Run the test again later to see whether it has drifted. Cost {{ cost }}.</p>
+</div>
+{% else %}
+<div class="drift-out verdict verdict-{{ run.verdict | replace(' ', '-') }}">
+  <h3>{{ run.verdict | capitalize }}</h3>
+  <p class="fp-dates">
+    <span>Compared with</span><b>{{ run.baseline_ts | date }}</b>
+    <span class="faint">{{ run.baseline_ts | ago }}</span>
+    <span class="arrow">&rsaquo;</span>
+    <span>new footprint</span><b>{{ run.ts | date }}</b>
+  </p>
+  <p class="mono">mean cos {{ "%.6f"|format(run.mean_cos) }} · lowest {{ "%.6f"|format(run.min_cos) }} · cost {{ cost }}</p>
+  <table class="jobs topic-table">
+    <thead><tr><th>Topic</th><th class="num">mean cos</th></tr></thead>
+    <tbody>
+      {% for topic, cos in run.per_topic.items() | sort(attribute='1') %}
+      <tr><td>{{ topic | replace('_', ' ') }}</td><td class="num mono">{{ "%.6f"|format(cos) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if run.verdict != "stable" and worst %}
+  <p class="faint sm">Most changed: {% for cid, cos in worst %}<span class="mono">{{ cid }}</span> ({{ "%.4f"|format(cos) }}){{ ", " if not loop.last }}{% endfor %}</p>
+  {% endif %}
+  <p class="faint sm">The footprint dated {{ run.ts | date(false) }} is now the one the next test compares with.</p>
+</div>
+{% endif %}

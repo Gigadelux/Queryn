@@ -1,0 +1,24 @@
+<form class="form" method="post" action="/connections"
+      x-data="{ kind: 'qdrant', urls: {{ default_urls | tojson | forceescape }} }">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <label>Type
+    <select name="kind" x-model="kind">
+      {% for k in kinds %}<option value="{{ k }}">{{ k | capitalize }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Nickname
+    <input name="nickname" placeholder="local qdrant">
+  </label>
+  <label>URL
+    <input name="url" class="mono" :placeholder="urls[kind]" :value="urls[kind]">
+  </label>
+  <label>API key <small class="faint">(only if your store needs one)</small>
+    <input name="api_key" type="password" autocomplete="off">
+  </label>
+  <div class="form-row">
+    <button type="button" class="btn" hx-post="/connections/_test" hx-include="closest form"
+            hx-target="#conn-test" hx-indicator="#conn-test">Test connection</button>
+    <button type="submit" class="btn btn-primary btn-inline">Save store</button>
+  </div>
+  <div id="conn-test" class="sm"></div>
+</form>

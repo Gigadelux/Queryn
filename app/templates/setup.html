@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Set up · Queryn{% endblock %}
+
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Set up Queryn</h1>
+    <p class="sub">Connect the store that holds your vectors, add a provider, and download only the adapters you'll use. You can change all of this later.</p>
+  </div>
+</header>
+
+<ol class="stepper" aria-label="Setup steps">
+  {% for name in steps %}
+  <li class="{{ 'is-current' if loop.index == step else ('is-done' if loop.index < step else '') }}">
+    <a href="/setup?step={{ loop.index }}">{{ loop.index }}. {{ name }}</a>
+  </li>
+  {% endfor %}
+</ol>
+
+<section class="panel setup-panel">
+  {% if step == 1 %}
+    <div class="panel-head"><h2>Connect your vector store</h2></div>
+    <p class="panel-copy">Queryn talks to your own Qdrant or Weaviate. Nothing leaves this machine except calls to the store and, later, your provider.</p>
+    {% if connections %}
+      {% include "_connections_list.html" %}
+      <div class="form-foot"><a class="btn btn-primary btn-inline" href="/setup?step=2">Continue</a></div>
+    {% else %}
+      {% with next = "/setup?step=2" %}{% include "_connection_form.html" %}{% endwith %}
+    {% endif %}
+
+  {% elif step == 2 %}
+    <div class="panel-head"><h2>Add a provider</h2></div>
+    <p class="panel-copy">Your OpenRouter account supplies live model names and prices, re-embeds text, and checks migration quality. Adapter-only migrations still run without one, but they skip the quality check.</p>
+    {% if providers %}
+      {% include "_providers_list.html" %}
+    {% else %}
+      <form class="form" method="post" action="/providers">
+        <input type="hidden" name="next" value="/setup?step=3">
+        <input type="hidden" name="kind" value="openrouter">
+        <label>Nickname <input name="nickname" placeholder="team openrouter" required></label>
+        <label>OpenRouter API key <input name="api_key" type="password" placeholder="sk-or-v1-…" autocomplete="off" required></label>
+        <button class="btn btn-primary" type="submit">Save and continue</button>
+        <p class="faint sm form-note">Using a different provider? <a class="link-btn" href="{{ mailto('provider', page_path) }}">Tell us which one</a></p>
+      </form>
+    {% endif %}
+    <div class="form-foot">
+      <a class="btn" href="/setup?step=1">Back</a>
+      <a class="btn {{ 'btn-primary btn-inline' if providers }}" href="/setup?step=3">{{ "Continue" if providers else "Skip for now" }}</a>
+    </div>
+
+  {% elif step == 3 %}
+    <div class="panel-head"><h2>Choose adapters</h2></div>
+    <p class="panel-copy">Each adapter translates one direction, for example <span class="mono">te3-small → bge-m3</span>. Tick the ones you'll migrate with. Nothing is downloaded until you confirm.</p>
+    <div class="setup-picker">
+      {% with picker_next = "/setup?step=4" %}{% include "_adapter_picker.html" %}{% endwith %}
+    </div>
+    <div class="form-foot">
+      <a class="btn" href="/setup?step=2">Back</a>
+      <a class="link-btn" href="/setup?step=4">Skip for now</a>
+    </div>
+
+  {% else %}
+    <div class="panel-head"><h2>Ready</h2></div>
+    <p class="panel-copy">
+      {% if has_connection %}Your store is connected.{% else %}No store connected yet. Migrations need one.{% endif %}
+      {% if has_provider %}Your provider is set.{% endif %}
+      Start a migration, or run a drift test to check whether your provider's model has changed.
+    </p>
+    <div class="form-foot">
+      <a class="btn btn-primary btn-inline" href="/?skip_setup=1">Go to migrations</a>
+      <a class="btn" href="/drift">Run a drift test</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

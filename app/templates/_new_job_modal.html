@@ -1,0 +1,100 @@
+<div class="modal-head">
+  <h2 id="modal-title">New migration</h2>
+  <button class="icon-btn" data-modal-close aria-label="Close">&times;</button>
+</div>
+
+{% if not connections %}
+<div class="modal-pad">
+  <div class="notice">
+    <h3>No vector store connected</h3>
+    <p>Connect the Qdrant or Weaviate instance that holds the collection you want to migrate.</p>
+    <div class="notice-actions">
+      <a class="btn btn-primary btn-inline" href="/connections">Connect a vector store</a>
+    </div>
+  </div>
+</div>
+{% elif not providers %}
+<div class="modal-pad">
+  {% with why = ("You have a provider, but it has no API key yet." if all_providers else
+                 "Migrations read live model names and prices from your provider, and use it to validate the result."),
+          next = "/" %}{% include "_no_provider.html" %}{% endwith %}
+</div>
+{% else %}
+<form class="form wizard" hx-post="/jobs" hx-target="#new-job-error"
+      x-data="{ mode: 'adapter', sending: false }" @submit="sending = true"
+      @htmx:after-request="sending = false">
+
+  <fieldset>
+    <legend>Where are the vectors?</legend>
+    <label>Vector store
+      <select name="connection_id"
+              hx-get="/jobs/_new/collections" hx-target="#collections" hx-trigger="change, load">
+        {% for c in connections %}<option value="{{ c.id }}">{{ c.nickname }} ({{ c.kind }})</option>{% endfor %}
+      </select>
+    </label>
+    <div id="collections"><p class="faint sm">Loading collections…</p></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Models</legend>
+    <label>Provider
+      <select name="provider_id">
+        {% for p in providers %}<option value="{{ p.id }}">{{ p.nickname }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if models_stale %}<p class="alert alert-err">Couldn't refresh the model list from OpenRouter; showing the last saved copy.</p>{% endif %}
+    <div class="two-col">
+      <label>Model that made these vectors
+        <input name="source_model" list="model-ids" placeholder="openai/text-embedding-3-small"
+               autocomplete="off" required
+               hx-get="/jobs/_new/preview" hx-target="#preview" hx-include="closest form"
+               hx-trigger="change, keyup changed delay:500ms">
+      </label>
+      <label>Model to move to
+        <input name="target_model" list="model-ids" placeholder="baai/bge-m3"
+               autocomplete="off" required
+               hx-get="/jobs/_new/preview" hx-target="#preview" hx-include="closest form"
+               hx-trigger="change, keyup changed delay:500ms">
+      </label>
+    </div>
+    <datalist id="model-ids">
+      {% for m in models %}<option value="{{ m.id }}">{{ m.price }}</option>{% endfor %}
+      {% for id in known_source_ids %}<option value="{{ id }}"></option>{% endfor %}
+    </datalist>
+    <p class="faint sm">Exact model ids as your provider lists them.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Method</legend>
+    <div class="segmented" role="radiogroup">
+      <label class="seg"><input type="radio" name="mode" value="adapter" x-model="mode" checked
+             hx-get="/jobs/_new/preview" hx-target="#preview" hx-include="closest form" hx-trigger="change">
+        <span><b>Translate with an adapter</b><small>Runs locally. The provider is only used to check quality on a sample.</small></span></label>
+      <label class="seg"><input type="radio" name="mode" value="reembed" x-model="mode"
+             hx-get="/jobs/_new/preview" hx-target="#preview" hx-include="closest form" hx-trigger="change">
+        <span><b>Re-embed the text</b><small>Sends every row's text to the provider. Works for any pair.</small></span></label>
+    </div>
+    <div class="two-col">
+      <label>Text field in the payload
+        <input name="text_field" value="text" class="mono"
+               hx-get="/jobs/_new/preview" hx-target="#preview" hx-include="closest form"
+               hx-trigger="change delay:300ms">
+      </label>
+      <label>Write to collection
+        <input name="target_collection" class="mono" placeholder="created automatically">
+      </label>
+    </div>
+    <label class="check"><input type="checkbox" name="drift_check">
+      <span>Run a drift test on the target model first <small>(100 short texts, billed by your provider)</small></span></label>
+  </fieldset>
+
+  <div id="preview" class="preview-slot"></div>
+  <div id="new-job-error"></div>
+
+  <div class="modal-foot">
+    <button type="button" class="btn" data-modal-close>Cancel</button>
+    <button type="submit" class="btn btn-primary btn-inline" :disabled="sending"
+            x-text="sending ? 'Queuing…' : 'Queue migration'">Queue migration</button>
+  </div>
+</form>
+{% endif %}

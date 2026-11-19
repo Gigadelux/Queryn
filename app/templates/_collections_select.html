@@ -1,0 +1,15 @@
+{% if error %}
+<p class="alert alert-err">{{ error }}</p>
+{% elif not collections %}
+<p class="faint sm">This store has no collections yet.</p>
+{% else %}
+<label>Collection
+  <select name="source_collection"
+          hx-get="/jobs/_new/preview" hx-target="#preview" hx-include="closest form"
+          hx-trigger="change, load">
+    {% for c in collections %}
+    <option value="{{ c.name }}">{{ c.name }} · {{ "{:,}".format(c.count) }} vectors{% if c.dim %} · dim {{ c.dim }}{% endif %}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endif %}

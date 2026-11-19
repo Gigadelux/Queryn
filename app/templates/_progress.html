@@ -1,26 +1,28 @@
+{# Live progress card. While the job is live (queued / running / paused),
+   static/queryn.js streams /jobs/<id>/stream (SSE) and updates the values in
+   place; if SSE fails it falls back to re-fetching this fragment. #}
 <div id="progress" class="progress-card status-{{ p.status }}"
-     {% if p.polling %}hx-get="/jobs/{{ p.job_id }}/progress" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+     data-job="{{ p.job_id }}" data-live="{{ '1' if p.live else '0' }}"
+     data-status="{{ p.status }}" data-phase="{{ p.phase }}">
 
   <ol class="phases">
     {% for s in p.phase_steps %}
-    <li class="phase phase-{{ s.state }}">
-      <span class="phase-mark"></span>{{ s.name }}
-    </li>
+    <li class="phase phase-{{ s.state }}"><span class="phase-mark"></span>{{ s.name }}</li>
     {% endfor %}
   </ol>
 
-  <div class="bar">
+  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ p.pct }}">
     <span style="width: {{ p.pct }}%"></span>
-    <b>{{ p.pct }}%</b>
+    <b data-bind="pct">{{ p.pct }}%</b>
   </div>
 
   <div class="stat-grid">
-    <div><span class="k">rows</span><span class="v mono">{{ p.rows_done }} / {{ p.rows_total }}</span></div>
-    <div><span class="k">throughput</span><span class="v mono">{{ p.rate }}</span></div>
-    <div><span class="k">eta</span><span class="v mono">{{ p.eta }}</span></div>
-    <div><span class="k">cost</span><span class="v mono">{{ p.cost }}</span></div>
-    <div><span class="k">sampled cos</span><span class="v mono">{{ p.cos }}</span></div>
-    <div><span class="k">phase</span><span class="v mono">{{ p.phase }}</span></div>
+    <div><span class="k">rows</span><span class="v mono"><span data-bind="rows_done">{{ p.rows_done }}</span> / <span data-bind="rows_total">{{ p.rows_total }}</span></span></div>
+    <div><span class="k">throughput</span><span class="v mono" data-bind="rate">{{ p.rate }}</span></div>
+    <div><span class="k">eta</span><span class="v mono" data-bind="eta">{{ p.eta }}</span></div>
+    <div><span class="k">cost</span><span class="v mono" data-bind="cost">{{ p.cost }}</span></div>
+    <div><span class="k">sampled cos</span><span class="v mono" data-bind="cos">{{ p.cos }}</span></div>
+    <div><span class="k">phase</span><span class="v mono" data-bind="phase">{{ p.phase }}</span></div>
   </div>
 
   <figure class="spark-wrap">
@@ -28,10 +30,10 @@
     <figcaption>{{ p.spark_label }}</figcaption>
   </figure>
 
-  {% if p.message %}<p class="progress-msg mono">{{ p.message }}</p>{% endif %}
+  <p class="progress-msg mono" data-bind="message" {{ 'hidden' if not p.message }}>{{ p.message }}</p>
 
-  <details class="log" {{ 'open' if p.polling }}>
-    <summary>event feed</summary>
+  <details class="log" {{ 'open' if p.live }}>
+    <summary>Event feed</summary>
     <ul>
       {% for e in p.log %}
       <li><span class="mono faint">{{ e.ts }}</span> <span class="badge badge-sm">{{ e.phase }}</span> {{ e.msg }}</li>

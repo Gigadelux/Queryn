@@ -1,0 +1,124 @@
+{
+ "data": [
+  {
+   "id": "nvidia/nemotron-3-embed-1b:free",
+   "name": "NVIDIA: Nemotron 3 Embed 1B (free)",
+   "context_length": 4096,
+   "architecture": {
+    "modality": "text->embeddings",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embeddings"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "perplexity/pplx-embed-v1-0.6b",
+   "name": "Perplexity: Embed V1 0.6B",
+   "context_length": 32000,
+   "architecture": {
+    "modality": "text->embeddings",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embeddings"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "pricing": {
+    "prompt": "0.000000004",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "baai/bge-m3",
+   "name": "BAAI: bge-m3",
+   "context_length": 8194,
+   "architecture": {
+    "modality": "text->embeddings",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embeddings"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "pricing": {
+    "prompt": "0.00000001",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "openai/text-embedding-ada-002",
+   "name": "OpenAI: Text Embedding Ada 002",
+   "context_length": 8192,
+   "architecture": {
+    "modality": "text->embeddings",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embeddings"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "pricing": {
+    "prompt": "0.0000001",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "openai/text-embedding-3-small",
+   "name": "OpenAI: Text Embedding 3 Small",
+   "context_length": 8192,
+   "architecture": {
+    "modality": "text->embeddings",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embeddings"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "pricing": {
+    "prompt": "0.00000002",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "qwen/qwen3-embedding-8b",
+   "name": "Qwen: Qwen3 Embedding 8B",
+   "context_length": 40960,
+   "architecture": {
+    "modality": "text->embeddings",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embeddings"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "pricing": {
+    "prompt": "0.00000001",
+    "completion": "0"
+   }
+  }
+ ]
+}

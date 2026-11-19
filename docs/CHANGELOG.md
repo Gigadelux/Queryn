@@ -67,8 +67,46 @@ a team working note (`docs/engine-design-decisions.md`, not committed).
   `manifest.json`), BYOK providers page. Vendored htmx / Alpine / fonts.
 - Docs: [`architecture.md`](architecture.md) (whole-project) and
   [`engine-endpoints.md`](engine-endpoints.md) (every route).
-- Still mock / not built: real vector-store connectors, real `onnxruntime`
-  inference, the `queryn` CLI, the Dockerfile.
+- Superseded by v0.2 below: the mocks are gone.
+
+### Engine v0.2.1
+
+- **Settings → Import data**: merges an export zip from this or another machine
+  (schema upgraded first, existing records kept, unfinished jobs arrive paused,
+  keys never imported, zip members validated). The Settings page is redesigned as
+  rows (copy left, action right).
+- **Batch-size limits**: min 2 vectors, max half the job's total rows. The source is counted
+  at creation, the dock shows the range, and ×2 / ÷2 clamp to it.
+- **Dated drift footprints**: footprints carry their date in the vector-store payload.
+  Every run records which footprint date it compared with, and the Drift page shows
+  saved footprints with dates and "compared with X → new footprint Y".
+- **Adapter picker**: a search bar, a downloaded / not-downloaded filter and "Select shown",
+  in a sticky top toolbar with the Download button, on the Adapters page and in setup.
+- **Static asset cache-busting** (`?v=<mtime>`): fixes pages rendering new markup with
+  a stale stylesheet.
+- 110 tests.
+
+### Engine on real data (`app/` v0.2)
+
+- **Mocks replaced.** Real Qdrant and Weaviate connectors behind one facade
+  (`services/connectors/translate_conn.py`), real OpenRouter embeddings, real
+  `onnxruntime` adapters. The old mocks are now test doubles only.
+- **Adapters on demand**: first-run setup, the Adapters page, or the new-job modal
+  downloads only the selected pairs from the HF Hub, with a sha256 check against the manifest.
+- **Live pricing** from OpenRouter (`/models` + `/embeddings/models`, 6 h cache).
+  Estimates come from a real sample read of the source collection.
+- **Crash- and outage-resistant jobs**: a per-batch checkpoint (store cursor + progress
+  in one SQLite transaction), idempotent upserts, retry with backoff, and
+  store/provider outages that pause the job instead of failing it. Interrupted jobs
+  auto-resume on boot. Verified by `kill -9` mid-run → exact resume.
+- **Job dock**: pause / resume / stop / ×2 / ÷2 batch size, effective from the next batch.
+  Jobs can be deleted once finished.
+- **Real-time progress bar** over SSE (the old one never polled a queued job).
+- **Drift test** tab: a frozen 100-text corpus, footprints stored in the user's own vector DB,
+  per-topic verdicts, and a cost disclaimer with a live estimate before anything is sent.
+- **Providers are accounts** (nickname + pasted key in a 0600 `secrets.json`), OpenRouter only
+  for now. **Settings** exports and deletes data. **Report a bug** mailto link.
+- `app/tests/`: pytest (no network, no Docker).
 
 ### Repo
 

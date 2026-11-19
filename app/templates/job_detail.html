@@ -7,51 +7,42 @@
     <a class="back" href="/">&lsaquo; Migrations</a>
     <h1 class="mono">{{ job.id }}</h1>
     <p class="sub mono">
-      {{ job.source_model }} <span class="arrow">&rsaquo;</span> {{ job.target_model }}
-      · {{ row.rows_total }} rows
-      · <span class="badge badge-{{ job.status.value }}">{{ job.status.value }}</span>
+      {{ job.source_collection }} <span class="arrow">&rsaquo;</span> {{ job.target_collection }}
+      <span class="badge badge-{{ job.status.value }}" data-status-badge><span data-bind="job_status">{{ job.status.value }}</span></span>
     </p>
-  </div>
-  <div class="actions">
-    {% if can_cancel %}
-    <form method="post" action="/jobs/{{ job.id }}/cancel"><button class="btn">Cancel</button></form>
-    {% endif %}
-    {% if can_resume %}
-    <form method="post" action="/jobs/{{ job.id }}/resume"><button class="btn btn-primary">Resume</button></form>
-    {% endif %}
   </div>
 </header>
 
-{% if job.error %}<div class="alert alert-err mono">{{ job.error }}</div>{% endif %}
+{% if job.error %}<div class="alert {{ 'alert-warn' if job.status.value == 'paused' else 'alert-err' }} mono">{{ job.error }}</div>{% endif %}
 
 {% with p = progress %}{% include "_progress.html" %}{% endwith %}
 
 <div class="cards">
   <section class="panel card">
-    <div class="panel-head"><h2>Adapter</h2></div>
-    {% if adapter %}
+    <div class="panel-head"><h2>Models</h2></div>
     <dl class="kv">
-      <dt>pair</dt><dd class="mono">{{ adapter.pair_id }}</dd>
-      <dt>architecture</dt><dd class="mono">{{ adapter.architecture }}</dd>
-      <dt>dims</dt><dd class="mono">{{ adapter.in_dim }} &rarr; {{ adapter.out_dim }}</dd>
-      <dt>held-out cos</dt><dd class="mono">{{ "%.4f"|format(adapter.best_test_cos) }}</dd>
-      <dt>source</dt><dd class="mono">{{ adapter.source }}</dd>
+      <dt>from</dt><dd>{{ job.source_model }}</dd>
+      <dt>to</dt><dd>{{ job.target_model }}</dd>
+      <dt>provider</dt><dd>{{ provider.nickname if provider else "none" }}</dd>
+      <dt>method</dt><dd>{{ "adapter" if job.mode.value == "adapter" else "re-embed" }}</dd>
     </dl>
-    {% else %}
-    <p class="faint">No trained adapter for this pair — this job would fall back to
-    re-embedding through the target provider.</p>
-    {% endif %}
   </section>
 
   <section class="panel card">
-    <div class="panel-head"><h2>Estimate</h2></div>
+    <div class="panel-head"><h2>{{ "Adapter" if adapter else "Store" }}</h2></div>
     <dl class="kv">
-      <dt>read</dt><dd class="mono">{{ est_view.read }}</dd>
-      <dt>write</dt><dd class="mono">{{ est_view.write }}</dd>
-      <dt>batches</dt><dd class="mono">{{ est_view.requests }}</dd>
-      <dt>adapter path</dt><dd class="mono">{{ est_view.adapter_cost }}</dd>
-      <dt>re-embed instead</dt><dd class="mono strike-alt">{{ est_view.reembed_cost }}</dd>
+      {% if adapter %}
+      <dt>pair</dt><dd>{{ adapter.pair_id }}</dd>
+      <dt>architecture</dt><dd>{{ adapter.architecture }}</dd>
+      <dt>dims</dt><dd>{{ adapter.in_dim }} &rarr; {{ adapter.out_dim }}</dd>
+      <dt>held-out cos</dt><dd>{{ "%.4f"|format(adapter.best_test_cos) }}</dd>
+      {% endif %}
+      <dt>store</dt><dd>{{ connection.nickname ~ " (" ~ connection.kind ~ ")" if connection else "removed" }}</dd>
+      <dt>text field</dt><dd>{{ job.text_field or "—" }}</dd>
     </dl>
   </section>
 </div>
+
+<div class="dock-spacer"></div>
+{% include "_job_dock.html" %}
 {% endblock %}

@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Queryn Engine{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', path='favicon.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static', path='queryn.css') }}">
+  <link rel="stylesheet" href="{{ asset('queryn.css') }}">
   <script src="{{ url_for('static', path='vendor/htmx.min.js') }}" defer></script>
   <script src="{{ url_for('static', path='vendor/alpine.min.js') }}" defer></script>
+  <script src="{{ asset('queryn.js') }}" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -18,19 +19,16 @@
       <em>engine</em>
     </a>
     <nav>
-      <a href="/" class="{{ 'is-active' if nav == 'migrations' }}">
-        <span class="dot"></span> Migrations
-      </a>
-      <a href="/adapters" class="{{ 'is-active' if nav == 'adapters' }}">
-        <span class="dot"></span> Adapters
-      </a>
-      <a href="/providers" class="{{ 'is-active' if nav == 'providers' }}">
-        <span class="dot"></span> Providers
-      </a>
+      <a href="/" class="{{ 'is-active' if nav == 'migrations' }}"><span class="dot"></span> Migrations</a>
+      <a href="/drift" class="{{ 'is-active' if nav == 'drift' }}"><span class="dot"></span> Drift test</a>
+      <a href="/adapters" class="{{ 'is-active' if nav == 'adapters' }}"><span class="dot"></span> Adapters</a>
+      <a href="/providers" class="{{ 'is-active' if nav == 'providers' }}"><span class="dot"></span> Providers</a>
+      <a href="/connections" class="{{ 'is-active' if nav == 'connections' }}"><span class="dot"></span> Vector stores</a>
+      <a href="/settings" class="{{ 'is-active' if nav == 'settings' }}"><span class="dot"></span> Settings</a>
     </nav>
     <div class="sidebar-foot">
-      <span class="mono">v{{ app_version }}</span>
-      <span class="tag">demo data</span>
+      <a class="report-link" href="{{ mailto('bug', page_path) }}">Report a bug or idea</a>
+      <span class="mono faint">v{{ app_version }}</span>
     </div>
   </aside>
 
@@ -38,5 +36,9 @@
     {% block content %}{% endblock %}
   </main>
 </div>
+
+<dialog id="modal" class="modal" aria-labelledby="modal-title">
+  <div id="modal-body"></div>
+</dialog>
 </body>
 </html>

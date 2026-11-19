@@ -1,83 +1,115 @@
-"""BYOK provider config (`data/providers.yaml`).
+"""Embedding-provider accounts (BYOK) — the `providers` table.
 
-The YAML is the source of truth for *where* to reach each provider and *which*
-env var carries its key. The app reads keys from the environment, shows only
-present/missing, and never writes a secret to disk (decision §4).
+A provider is an *account* (kind + nickname + base URL + key), not a model: the
+models are listed live from the provider (`services/pricing.py`) and always
+referenced by their exact id (e.g. "openai/text-embedding-3-small").
+
+Only OpenRouter is accepted for now; anything else goes through the "request a
+provider" CTA. The key is stored by `core.secrets`, never in SQLite.
 """
 
 from __future__ import annotations
 
-import os
+from core import secrets
+from core.models import Provider, utcnow
+from core.registry import get_registry, new_id
 
-import yaml
-
-from core.config import get_settings
-from core.models import ProviderConfig
-from helpers.atomic import write_atomic
-
-# Shipped defaults — the 8 models the Adapters pipeline embeds with. `base_url`
-# is editable so a customer can point at Azure OpenAI, a self-hosted TEI/vLLM, …
-_DEFAULTS: list[dict] = [
-    {"name": "ada-002", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "openai/text-embedding-ada-002", "dim": 1536},
-    {"name": "te3-small", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "openai/text-embedding-3-small", "dim": 1536},
-    {"name": "qwen3-emb-8b", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "qwen/qwen3-embedding-8b", "dim": 4096},
-    {"name": "bge-m3", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "baai/bge-m3", "dim": 1024},
-    {"name": "me5-large", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "intfloat/multilingual-e5-large", "dim": 1024},
-    {"name": "pplx-embed-1", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "perplexity/pplx-embed-v1-0.6b", "dim": 1024},
-    {"name": "nemotron-1b-free", "base_url": "https://openrouter.ai/api/v1",
-     "api_key_env": "OPENROUTER_API_KEY", "model": "nvidia/llama-nemotron-embed-vl-1b-v2", "dim": 2048},
-    {"name": "fastembed-bge-small", "base_url": "local://fastembed",
-     "api_key_env": "", "model": "BAAI/bge-small-en-v1.5", "dim": 384},
-]
+SUPPORTED_KINDS: dict[str, str] = {
+    "openrouter": "https://openrouter.ai/api/v1",
+}
 
 
-def _seed_if_missing() -> None:
-    path = get_settings().providers_path
-    if not path.exists():
-        write_atomic(path, yaml.safe_dump({"providers": _DEFAULTS}, sort_keys=False))
+class ProviderError(ValueError):
+    pass
 
 
-def load() -> list[ProviderConfig]:
-    _seed_if_missing()
-    raw = yaml.safe_load(get_settings().providers_path.read_text()) or {}
-    out: list[ProviderConfig] = []
-    for entry in raw.get("providers", []):
-        env = entry.get("api_key_env", "") or ""
-        out.append(
-            ProviderConfig(
-                name=entry["name"],
-                base_url=entry.get("base_url", ""),
-                api_key_env=env,
-                model=entry.get("model", ""),
-                dim=int(entry.get("dim", 0)),
-                key_present=bool(env) and bool(os.environ.get(env, "").strip()),
+def _hydrate(row) -> Provider:
+    key = secrets.get(row["secret_ref"])
+    return Provider(
+        id=row["id"],
+        kind=row["kind"],
+        nickname=row["nickname"],
+        base_url=row["base_url"],
+        secret_ref=row["secret_ref"],
+        created_at=row["created_at"],
+        key_present=bool(key),
+        key_masked=secrets.mask(key),
+    )
+
+
+def load() -> list[Provider]:
+    with get_registry().conn() as conn:
+        rows = conn.execute("SELECT * FROM providers ORDER BY created_at").fetchall()
+    return [_hydrate(r) for r in rows]
+
+
+def get(provider_id: str) -> Provider | None:
+    with get_registry().conn() as conn:
+        row = conn.execute("SELECT * FROM providers WHERE id = ?", (provider_id,)).fetchone()
+    return _hydrate(row) if row else None
+
+
+def usable() -> list[Provider]:
+    """Providers with a key — the only ones a job or drift test can use."""
+    return [p for p in load() if p.key_present]
+
+
+def api_key(provider: Provider) -> str | None:
+    return secrets.get(provider.secret_ref)
+
+
+def create(*, nickname: str, api_key: str, kind: str = "openrouter",
+           base_url: str | None = None) -> Provider:
+    nickname = (nickname or "").strip()
+    if not nickname:
+        raise ProviderError("nickname is required")
+    if kind not in SUPPORTED_KINDS:
+        raise ProviderError(f"provider kind {kind!r} is not supported yet")
+    if not (api_key or "").strip():
+        raise ProviderError("API key is required")
+    pid = new_id()
+    ref = secrets.ref_for("provider", pid)
+    try:
+        with get_registry().conn() as conn:
+            conn.execute(
+                "INSERT INTO providers (id, kind, nickname, base_url, secret_ref, created_at)"
+                " VALUES (?,?,?,?,?,?)",
+                (pid, kind, nickname, (base_url or SUPPORTED_KINDS[kind]).rstrip("/"),
+                 ref, utcnow().isoformat()),
             )
-        )
-    return out
+    except Exception as exc:  # sqlite3.IntegrityError on duplicate nickname
+        raise ProviderError(f"a provider named {nickname!r} already exists") from exc
+    secrets.put(ref, api_key)
+    return get(pid)  # type: ignore[return-value]
 
 
-def get(name: str) -> ProviderConfig | None:
-    return next((p for p in load() if p.name == name), None)
+def update(provider_id: str, *, nickname: str | None = None, api_key: str | None = None,
+           base_url: str | None = None) -> Provider:
+    current = get(provider_id)
+    if current is None:
+        raise ProviderError("provider not found")
+    fields: dict[str, str] = {}
+    if nickname is not None and nickname.strip():
+        fields["nickname"] = nickname.strip()
+    if base_url is not None and base_url.strip():
+        fields["base_url"] = base_url.strip().rstrip("/")
+    if fields:
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        try:
+            with get_registry().conn() as conn:
+                conn.execute(f"UPDATE providers SET {cols} WHERE id = ?",
+                             [*fields.values(), provider_id])
+        except Exception as exc:
+            raise ProviderError("nickname already in use") from exc
+    if api_key is not None and api_key.strip():
+        secrets.put(current.secret_ref, api_key)
+    return get(provider_id)  # type: ignore[return-value]
 
 
-def save(providers: list[ProviderConfig]) -> None:
-    """Persist config only. Any key material in the objects is dropped here."""
-    payload = {
-        "providers": [
-            {
-                "name": p.name,
-                "base_url": p.base_url,
-                "api_key_env": p.api_key_env,
-                "model": p.model,
-                "dim": p.dim,
-            }
-            for p in providers
-        ]
-    }
-    write_atomic(get_settings().providers_path, yaml.safe_dump(payload, sort_keys=False))
+def delete(provider_id: str) -> None:
+    current = get(provider_id)
+    if current is None:
+        return
+    with get_registry().conn() as conn:
+        conn.execute("DELETE FROM providers WHERE id = ?", (provider_id,))
+    secrets.delete(current.secret_ref)

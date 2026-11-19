@@ -8,6 +8,7 @@ line (a crash mid-append) by skipping it.
 from __future__ import annotations
 
 import os
+import time
 from collections import deque
 from pathlib import Path
 
@@ -16,16 +17,27 @@ from core.models import ProgressEvent
 
 
 class ProgressWriter:
-    def __init__(self, job_id: str) -> None:
+    """Appends one event per batch, rate-limited to `max_per_s` so a fast adapter
+    run (hundreds of batches/s) doesn't fsync itself to death. `force=True`
+    (phase changes, pauses, errors, the final event) always writes."""
+
+    def __init__(self, job_id: str, *, max_per_s: float = 4.0) -> None:
         self.job_id = job_id
         self.path: Path = get_settings().progress_path(job_id)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh = open(self.path, "a", encoding="utf-8")
+        self._min_gap = 1.0 / max_per_s if max_per_s > 0 else 0.0
+        self._last = 0.0
 
-    def emit(self, event: ProgressEvent) -> None:
+    def emit(self, event: ProgressEvent, *, force: bool = False) -> bool:
+        now = time.monotonic()
+        if not force and (now - self._last) < self._min_gap:
+            return False
+        self._last = now
         self._fh.write(event.to_json() + "\n")
         self._fh.flush()
         os.fsync(self._fh.fileno())
+        return True
 
     def close(self) -> None:
         try:

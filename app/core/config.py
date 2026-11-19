@@ -3,11 +3,13 @@
 State is split by concern (see docs/engine-design-decisions.md §3):
 
     data/
-      queryn.db                 SQLite job registry (WAL)
-      providers.yaml            BYOK provider config (never holds secrets)
+      queryn.db                 SQLite: jobs (incl. resume cursor), providers,
+                                connections, installed adapters, drift runs (WAL)
+      secrets.json              pasted API keys, chmod 0600, never exported
+      pricing_cache.json        cached OpenRouter /models (prices), 6 h TTL
+      adapters/<pair_id>/       downloaded ONNX adapters (model.onnx + config.json)
       jobs/<job_id>/
         progress.jsonl          append-only live progress feed
-        checkpoint.json         atomic resume state
 
 Everything is under DATA_DIR, which defaults to `app/data` and is overridable
 with QUERYN_DATA_DIR so a container can point it at a mounted volume.
@@ -24,27 +26,34 @@ _APP_DIR = Path(__file__).resolve().parent.parent  # .../app
 _REPO_ROOT = _APP_DIR.parent
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
-
-
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
     app_dir: Path = _APP_DIR
     repo_root: Path = _REPO_ROOT
 
-    # Demo mode: synthetic connector + adapter, fast fake batches, seeded jobs.
-    demo_mode: bool = True
-
     # Runner tuning.
-    batch_size: int = 512
-    checkpoint_every: int = 20          # batches
-    demo_batch_delay_s: float = 0.03    # per-batch sleep so progress is visibly live
+    batch_size: int = 256               # starting batch size; the job dock doubles/halves it
+    min_batch_size: int = 2             # a batch is never smaller than 2 vectors
+    # The max is half the job's total rows (see services/job_control.batch_bounds).
+    # This cap applies only while the source hasn't been counted yet.
+    uncounted_max_batch_size: int = 4096
     max_concurrent_jobs: int = 1        # decision §6 — serial
+    retry_attempts: int = 5             # per provider / store call before pausing the job
+    retry_base_s: float = 1.0
+    retry_max_s: float = 60.0
+    validate_sample: int = 64           # rows re-embedded to measure translated-vs-real cosine
+
+    # Pricing / model list from OpenRouter.
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    pricing_ttl_s: int = 6 * 3600
+
+    # Adapters on the Hugging Face Hub (one repo per directed pair).
+    hf_namespace: str = "QuerynAi"
+    hf_repo_prefix: str = "queryn-adapter-"
+
+    # Contact for the "report a bug / feature / provider" CTAs.
+    report_email: str = "mirco.delux@gmail.com"
 
     # Where the real exported manifest lives, if this checkout has it.
     real_manifest: Path = field(
@@ -60,12 +69,23 @@ class Settings:
         return self.data_dir / "queryn.db"
 
     @property
-    def providers_path(self) -> Path:
-        return self.data_dir / "providers.yaml"
+    def secrets_path(self) -> Path:
+        return self.data_dir / "secrets.json"
+
+    @property
+    def pricing_cache_path(self) -> Path:
+        return self.data_dir / "pricing_cache.json"
+
+    @property
+    def adapters_dir(self) -> Path:
+        return self.data_dir / "adapters"
 
     @property
     def jobs_dir(self) -> Path:
         return self.data_dir / "jobs"
+
+    def adapter_dir(self, pair_id: str) -> Path:
+        return self.adapters_dir / pair_id
 
     def job_dir(self, job_id: str) -> Path:
         return self.jobs_dir / job_id
@@ -73,12 +93,10 @@ class Settings:
     def progress_path(self, job_id: str) -> Path:
         return self.job_dir(job_id) / "progress.jsonl"
 
-    def checkpoint_path(self, job_id: str) -> Path:
-        return self.job_dir(job_id) / "checkpoint.json"
-
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        self.adapters_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache(maxsize=1)
@@ -86,9 +104,6 @@ def get_settings() -> Settings:
     data_dir = Path(
         os.environ.get("QUERYN_DATA_DIR", str(_APP_DIR / "data"))
     ).expanduser().resolve()
-    settings = Settings(
-        data_dir=data_dir,
-        demo_mode=_env_bool("QUERYN_DEMO_MODE", True),
-    )
+    settings = Settings(data_dir=data_dir)
     settings.ensure_dirs()
     return settings
