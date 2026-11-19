@@ -20,9 +20,11 @@ On first boot the dashboard sends you to **/setup**:
    accepts `file:///absolute/path` (embedded, one process at a time).
 2. **Provider**: an OpenRouter account (nickname + API key). It supplies live
    model ids and prices, re-embeds text, and checks migration quality.
-3. **Adapters**: search the catalog and tick only the pairs you need (the toolbar
-   with the Download button stays at the top while you scroll). They download from
-   `huggingface.co/QuerynAi/queryn-adapter-<pair>` and are checked against the manifest's sha256.
+3. **Adapters**: the list is built live from each
+   `huggingface.co/QuerynAi/queryn-adapter-<pair>` repo's `config.json` (cached 6 h,
+   with a Refresh button). Search it and tick only the pairs you need. The toolbar with the
+   Download button stays at the top while you scroll. Each download is pinned to the
+   listed revision and its sha256 is verified.
 
 Then use **New migration**: pick the store and collection, the exact model ids, the
 method (adapter or re-embed), and optionally a drift check first. Job pages
@@ -66,6 +68,7 @@ Architecture: [`../docs/architecture.md`](../docs/architecture.md). Every route:
 | API keys | `data/secrets.json` (0600, never exported) |
 | downloaded adapters | `data/adapters/<pair_id>/` |
 | OpenRouter prices | `data/pricing_cache.json` (6 h) |
+| adapter catalog (from HF `config.json`s) | `data/hub_catalog.json` (6 h, per-repo revision) |
 
 Settings → **Delete data → Everything** resets to first-run setup. Settings →
 **Import data** merges an export zip back in (keys are never part of an export).
@@ -76,6 +79,7 @@ Settings → **Delete data → Everything** resets to first-run setup. Settings 
 |---|---|---|
 | `QUERYN_DATA_DIR` | `app/data` | where runtime state lives (point it at a volume; in Docker use `/data`) |
 | `QUERYN_SECRET_<KIND>_<ID>` | — | overrides a stored key, e.g. for injecting keys in a container |
+| `QUERYN_OFFLINE` | unset | `1` = never call the HF Hub; use the cached or bundled adapter catalog (airgapped installs) |
 
 ## Not built yet
 

@@ -17,7 +17,7 @@ Queryn is open source, released under the Apache 2.0 license (see [`LICENSE`](LI
 | Part | Purpose |
 |---|---|
 | [`Adapters/`](#adapters--data-gathering--model-training) | Data gathering and per-model-pair mapper training — builds Layer 0 and produces the trained checkpoints the engine loads. |
-| [`app/`](#engine-app) | The Queryn engine: the local, credentialed program customers run. Migrates Qdrant / Weaviate collections between embedding models with a trained adapter or by re-embedding, and runs a drift test on your provider's models. **v0.2.1, working.** |
+| [`app/`](#engine-app) | The Queryn engine: the local, credentialed program customers run. Migrates Qdrant / Weaviate collections between embedding models with a trained adapter or by re-embedding, and runs a drift test on your provider's models. **v0.2.2, working.** |
 
 Deeper technical documentation lives in [`docs/`](docs/): [`docs/architecture.md`](docs/architecture.md) is the whole-project map, [`docs/engine-endpoints.md`](docs/engine-endpoints.md) lists every engine route, [`docs/Adapters.md`](docs/Adapters.md) covers data gathering, architecture research, and how to train Adapters on other datasets, and [`docs/CHANGELOG.md`](docs/CHANGELOG.md) tracks shipped work and the roadmap.
 
@@ -229,14 +229,14 @@ OPENROUTER_API_KEY=sk-or-v1-...
 
 ## Engine (`app/`)
 
-**Status: working (v0.2.1).** A local FastAPI app with a server-rendered dashboard. It
+**Status: working (v0.2.2).** A local FastAPI app with a server-rendered dashboard. It
 runs against **your own** vector store and **your own** provider account. Nothing is hosted.
 
 ```bash
 cd app
 uv sync
 uv run uvicorn main:app        # http://127.0.0.1:8000 → first-run setup
-uv run pytest                  # 110 tests, no network, no Docker
+uv run pytest                  # 125 tests, no network, no Docker
 ```
 
 What it does:
@@ -253,9 +253,10 @@ What it does:
   where it stopped. A store or provider outage pauses the job instead of failing it.
 - **Job dock.** Pause / resume / stop, and halve or double the batch size while it runs.
   Batches stay between 2 vectors and half the job's rows. Live progress streams over SSE.
-- **Adapters on demand.** Search the catalog and download only the pairs you need from
-  [Hugging Face](https://huggingface.co/QuerynAi). Each file is checked against the
-  manifest's sha256.
+- **Adapters on demand.** The catalog is read live from each
+  [Hugging Face](https://huggingface.co/QuerynAi) repo's `config.json`, so new pairs appear
+  automatically. Search it and download only the pairs you need. Each download is pinned to
+  the listed revision and sha256-verified, and there's an "update available" badge when a pair changes.
 - **Live pricing.** Pre-flight estimates read a sample of the source and use OpenRouter's
   current prices.
 - **Drift test.** Embeds a frozen 100-text corpus (10 topics) and compares it with your last

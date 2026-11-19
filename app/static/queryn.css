@@ -875,3 +875,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 .fp-dates span { color: var(--text-faint); }
 .fp-dates b { font-family: var(--font-mono); font-weight: 500; color: var(--text); }
 .fp-dates .arrow { margin: 0 2px; }
+
+/* ---- adapter catalog source line ------------------------------------- */
+.catalog-source {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 6px;
+  font-size: 12.5px; color: var(--text-muted);
+}
+.catalog-source p { margin: 0; flex: 1; }
+.catalog-source p .faint { margin-left: 8px; }
+.catalog-source form { margin: 0; }
+.cs-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
+.catalog-live .cs-dot { background: var(--ok); }
+.catalog-stale .cs-dot, .catalog-fallback .cs-dot { background: var(--warn); }

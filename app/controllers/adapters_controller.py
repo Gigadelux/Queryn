@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from core import catalog
-from services import adapter_store
+from services import adapter_store, hub_catalog
 
 
 def _band(cos: float) -> str:
@@ -19,10 +19,31 @@ def _mb(info) -> str:
     return f"{size / 1e6:.1f} MB" if size else "—"
 
 
+def _source_view(meta: dict) -> dict:
+    """What the page says about where the list came from."""
+    src = meta.get("source")
+    if src == "hub" and not meta.get("stale"):
+        state = "live"
+    elif src == "hub":
+        state = "stale"
+    else:
+        state = "fallback"
+    return {
+        "state": state,
+        "fetched_at": meta.get("fetched_at"),
+        "error": meta.get("error"),
+        "fallback_label": {"local": "the local export", "bundled": "the bundled list"}.get(
+            src, "the bundled list"),
+        "skipped": meta.get("skipped") or [],
+    }
+
+
 def list_context(**extra) -> dict:
     infos = catalog.all_adapters()
+    meta = catalog.catalog_meta()
     return {
-        "meta": catalog.catalog_meta(),
+        "meta": meta,
+        "catalog_source": _source_view(meta),
         "stats": catalog.stats(),
         "adapters": [
             {
@@ -38,8 +59,11 @@ def list_context(**extra) -> dict:
                 "cos_pct": round(a.best_test_cos * 100, 1),
                 "band": _band(a.best_test_cos),
                 "installed": a.installed,
+                "has_update": a.update_available,   # not "update": Jinja would resolve dict.update
                 "size": _mb(a),
-                "repo": adapter_store.repo_id(a.pair_id),
+                "repo": a.repo_id or adapter_store.repo_id(a.pair_id),
+                "revision": (a.revision or "")[:7],
+                "converted_at": a.converted_at,
             }
             for a in infos
         ],
@@ -62,3 +86,17 @@ def download(pair_ids: list[str]) -> dict:
 def remove(pair_id: str) -> dict:
     adapter_store.uninstall(pair_id)
     return list_context(saved=f"Removed {pair_id}.")
+
+
+def refresh() -> dict:
+    """Force a re-read of every repo's config.json revision from the Hub."""
+    snap = hub_catalog.snapshot(force=True)
+    catalog.reset()
+    if snap is None:
+        return list_context(error="Couldn't reach Hugging Face. Showing the bundled list.")
+    if snap.get("stale"):
+        return list_context(error=f"Couldn't reach Hugging Face ({snap.get('error')}). "
+                                  "Showing the last saved list.")
+    n = snap.get("fetched_configs", 0)
+    return list_context(saved=f"Catalog refreshed: {len(snap['entries'])} adapters, "
+                              f"{n} changed since the last check.")

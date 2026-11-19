@@ -7,6 +7,7 @@ State is split by concern (see docs/engine-design-decisions.md §3):
                                 connections, installed adapters, drift runs (WAL)
       secrets.json              pasted API keys, chmod 0600, never exported
       pricing_cache.json        cached OpenRouter /models (prices), 6 h TTL
+      hub_catalog.json          adapter catalog built from the HF Hub config.json files, 6 h TTL
       adapters/<pair_id>/       downloaded ONNX adapters (model.onnx + config.json)
       jobs/<job_id>/
         progress.jsonl          append-only live progress feed
@@ -48,9 +49,12 @@ class Settings:
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     pricing_ttl_s: int = 6 * 3600
 
-    # Adapters on the Hugging Face Hub (one repo per directed pair).
+    # Adapters on the Hugging Face Hub (one repo per directed pair). The catalog is
+    # built live from each repo's config.json (services/hub_catalog.py).
     hf_namespace: str = "QuerynAi"
     hf_repo_prefix: str = "queryn-adapter-"
+    hub_catalog_ttl_s: int = 6 * 3600
+    offline: bool = False               # QUERYN_OFFLINE=1: never call the Hub
 
     # Contact for the "report a bug / feature / provider" CTAs.
     report_email: str = "mirco.delux@gmail.com"
@@ -75,6 +79,14 @@ class Settings:
     @property
     def pricing_cache_path(self) -> Path:
         return self.data_dir / "pricing_cache.json"
+
+    @property
+    def hub_catalog_path(self) -> Path:
+        return self.data_dir / "hub_catalog.json"
+
+    @property
+    def hf_cache_dir(self) -> Path:
+        return self.data_dir / ".hf_cache"
 
     @property
     def adapters_dir(self) -> Path:
@@ -104,6 +116,9 @@ def get_settings() -> Settings:
     data_dir = Path(
         os.environ.get("QUERYN_DATA_DIR", str(_APP_DIR / "data"))
     ).expanduser().resolve()
-    settings = Settings(data_dir=data_dir)
+    settings = Settings(
+        data_dir=data_dir,
+        offline=os.environ.get("QUERYN_OFFLINE", "").strip().lower() in {"1", "true", "yes"},
+    )
     settings.ensure_dirs()
     return settings

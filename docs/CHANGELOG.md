@@ -69,6 +69,19 @@ a team working note (`docs/engine-design-decisions.md`, not committed).
   [`engine-endpoints.md`](engine-endpoints.md) (every route).
 - Superseded by v0.2 below: the mocks are gone.
 
+### Engine v0.2.2: live adapter catalog
+
+- The adapter list is **built from the Hugging Face Hub**: every
+  `QuerynAi/queryn-adapter-*` repo's `config.json`, read at that repo's commit. It's cached
+  6 h in `data/hub_catalog.json` and refreshed incrementally (only changed revisions are re-read).
+  New pairs appear without an engine release. Offline falls back to the stale cache, then the
+  bundled manifest. `QUERYN_OFFLINE=1` skips the Hub.
+- Downloads are **pinned to the listed revision**, and checksums are verified against both the catalog
+  and the shipped `config.json`. The installed revision is recorded, giving
+  **update available** badges.
+- Adapters page: source line ("Catalog from Hugging Face · checked …") and a Refresh button.
+- Fixed: Jinja resolved a row key named `update` to `dict.update`.
+
 ### Engine v0.2.1
 
 - **Settings → Import data**: merges an export zip from this or another machine

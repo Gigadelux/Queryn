@@ -5,7 +5,7 @@
 <header class="page-head">
   <div>
     <h1>Adapters</h1>
-    <p class="sub">Trained translators between two embedding models, one per direction. Download only the pairs you need. Each comes from its own Hugging Face repo and is checked against the manifest checksum.</p>
+    <p class="sub">Trained translators between two embedding models, one per direction. The list is read live from each Hugging Face repo's config.json. Download only the pairs you need. Each file is pinned to the listed revision and checked against its checksum.</p>
   </div>
   <div class="stat-chips">
     <span class="chip"><b>{{ stats.installed }}</b> of {{ stats.count }} downloaded</span>
@@ -13,5 +13,6 @@
   </div>
 </header>
 
+{% include "_catalog_source.html" %}
 {% include "_adapter_picker.html" %}
 {% endblock %}

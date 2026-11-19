@@ -52,6 +52,7 @@
     <div class="panel-head"><h2>Choose adapters</h2></div>
     <p class="panel-copy">Each adapter translates one direction, for example <span class="mono">te3-small → bge-m3</span>. Tick the ones you'll migrate with. Nothing is downloaded until you confirm.</p>
     <div class="setup-picker">
+      {% with refresh_next = "/setup?step=3" %}{% include "_catalog_source.html" %}{% endwith %}
       {% with picker_next = "/setup?step=4" %}{% include "_adapter_picker.html" %}{% endwith %}
     </div>
     <div class="form-foot">

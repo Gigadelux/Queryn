@@ -17,7 +17,7 @@ registered before the page route `/jobs/{job_id}` (see `router.py`).
 | `GET /setup?step=1..4` | First-run wizard: vector store → provider → choose adapters (same searchable picker, none pre-ticked) → done. |
 | `GET /jobs/{job_id}` | Job detail: live progress card + media dock. 404 page if unknown. |
 | `GET /drift` | Drift test: run form, verdict legend, history. Shows "No provider found" / "No vector store connected" states. |
-| `GET /adapters` | Catalog with a sticky top toolbar (search, All / Not downloaded / Downloaded filter, "Select shown", Download N), installed state, model-card links. Filtering is client-side. |
+| `GET /adapters` | Catalog **read live from each HF repo's `config.json`** (source line: "Catalog from Hugging Face · N adapters · checked …", or the stale/bundled fallback, plus a Refresh button), with a sticky top toolbar (search, All / Not downloaded / Downloaded filter, "Select shown", Download N), installed state, model-card links. Filtering is client-side. |
 | `GET /providers[?next=…]` | Provider accounts (nickname, masked key) + add form + request-a-provider mailto. |
 | `GET /connections` | Qdrant / Weaviate connections + add / test form. |
 | `GET /settings` | Export, import (merge) and delete local data. |
@@ -63,7 +63,8 @@ registered before the page route `/jobs/{job_id}` (see `router.py`).
 
 | Route | What |
 |---|---|
-| `POST /adapters/download` (HX) | Form `pair_id` (repeatable), `next?`, `compact?`. Downloads **only** those pairs from `QuerynAi/queryn-adapter-<pair_id>`, verifies sha256, installs atomically. `compact=1` returns a one-line result (used by the new-job preview). |
+| `POST /adapters/download` (HX) | Form `pair_id` (repeatable), `next?`, `compact?`. Downloads **only** those pairs from `QuerynAi/queryn-adapter-<pair_id>` **at the catalog's revision**, checks the sha256 against both the catalog and the downloaded `config.json`, and installs atomically. Ticking an adapter marked "update available" reinstalls it at the new revision. `compact=1` returns a one-line result (used by the new-job preview). |
+| `POST /adapters/refresh` | Force a catalog refresh from the Hub (`hub_catalog.snapshot(force=True)`): re-lists the repos and re-reads only the `config.json` files whose revision changed. Form `next?` redirects back (used by setup step 3). If the Hub is unreachable, it keeps the last list and says so. |
 | `POST /adapters/{pair_id}/remove` (HX) | Uninstall. |
 
 ## Drift test

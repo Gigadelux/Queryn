@@ -36,6 +36,15 @@ async def download_adapters(request: Request):
     return render(request, "adapters.html", ctx)
 
 
+@router.post("/adapters/refresh", response_class=HTMLResponse)
+async def refresh_catalog(request: Request):
+    ctx = await asyncio.to_thread(adapters_controller.refresh)
+    nxt = (await request.form()).get("next")
+    if nxt:
+        return RedirectResponse(str(nxt), status_code=303)
+    return render(request, "adapters.html", ctx)
+
+
 @router.post("/adapters/{pair_id}/remove", response_class=HTMLResponse)
 def remove_adapter(request: Request, pair_id: str):
     ctx = adapters_controller.remove(pair_id)

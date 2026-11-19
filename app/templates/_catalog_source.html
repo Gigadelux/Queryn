@@ -1,0 +1,22 @@
+{# Where the adapter list came from + manual refresh. Outside the picker form
+   (forms can't nest). `refresh_next` = the page to return to. #}
+{% set cs = catalog_source %}
+<div class="catalog-source catalog-{{ cs.state }}" role="status">
+  <span class="cs-dot" aria-hidden="true"></span>
+  <p>
+    {% if cs.state == "live" %}
+      Catalog from Hugging Face · {{ meta.pair_count }} adapters · checked {{ cs.fetched_at | ago }}
+    {% elif cs.state == "stale" %}
+      Couldn't reach Hugging Face. Showing the list from {{ cs.fetched_at | date }}.
+    {% else %}
+      Couldn't reach Hugging Face. Showing {{ cs.fallback_label }} ({{ meta.pair_count }} adapters).
+    {% endif %}
+    {% if cs.skipped %}
+      <span class="faint">{{ cs.skipped|length }} repo{{ 's' if cs.skipped|length > 1 }} skipped: invalid config.json</span>
+    {% endif %}
+  </p>
+  <form method="post" action="/adapters/refresh">
+    <input type="hidden" name="next" value="{{ refresh_next or '/adapters' }}">
+    <button class="btn btn-sm" type="submit">Refresh</button>
+  </form>
+</div>

@@ -1,0 +1,39 @@
+{
+  "pair_id": "ada-002_to_bge-m3",
+  "source_model": "ada-002",
+  "target_model": "bge-m3",
+  "architecture": "linear",
+  "arch_kwargs": {},
+  "best_epoch": 15,
+  "best_test_cos": 0.866832,
+  "io": {
+    "input_name": "source_embedding",
+    "output_name": "target_embedding",
+    "input_dim": 1536,
+    "output_dim": 1024,
+    "dtype": "float32",
+    "batch_axis": 0,
+    "input_normalized_internally": true,
+    "output_normalized_internally": true
+  },
+  "onnx": {
+    "opset": 17
+  },
+  "provenance": {
+    "source_pt": "models/v1/ada-002_to_bge-m3.pt",
+    "source_pt_sha256": "7b317a1094d13338f18c8b7bd793dd86a8d2385214074dc9163174c13975d545",
+    "converted_at": "2026-08-30T20:45:22+00:00",
+    "torch_version": "2.13.0",
+    "converter": "ptConverter.py"
+  },
+  "files": {
+    "model.onnx": {
+      "sha256": "4c31f44df29bed3e85013885e56e315af89892f8c40c2ffbdf136cfae8a50924",
+      "bytes": 6296792
+    },
+    "model.safetensors": {
+      "sha256": "4c3664d42fd427a76e4be19432e489b28a7645fcd284ac1c5e7805826f6f40a2",
+      "bytes": 6295832
+    }
+  }
+}

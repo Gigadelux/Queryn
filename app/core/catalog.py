@@ -1,8 +1,10 @@
 """Adapter catalog — the set of trained model-pair translators.
 
-The *catalog* (what exists) comes from the exported manifest: the real
-`Adapters/models/exported/v1/manifest.json` when this checkout has it, otherwise
-the copy bundled at `data/manifest.sample.json`. What is *installed* (downloaded
+The *catalog* (what exists) is built live from the Hugging Face Hub: every
+`QuerynAi/queryn-adapter-<pair>` repo's `config.json` (services/hub_catalog.py,
+cached 6 h, incremental by revision). Offline with no cache, it falls back to
+the exported `Adapters/models/exported/v1/manifest.json` when this checkout has
+it, otherwise the copy bundled at `data/manifest.sample.json`. What is *installed* (downloaded
 from the Hugging Face Hub into `data/adapters/<pair_id>/`) is tracked in the
 `adapters_installed` table — see services/adapter_store.py.
 
@@ -19,7 +21,8 @@ from functools import lru_cache
 from core.config import get_settings
 from core.models import AdapterInfo
 
-# Adapter key -> output dim (the 8 models the training pipeline covers).
+# Adapter key -> dim. Fallback only; the live dims come from each adapter's
+# config.json (see model_dim()).
 MODEL_ROSTER: dict[str, int] = {
     "ada-002": 1536,
     "te3-small": 1536,
@@ -68,15 +71,42 @@ def _manifest_path_and_source() -> tuple[object, str]:
 
 @lru_cache(maxsize=1)
 def load_manifest() -> dict:
+    """The offline fallback: the local export, else the bundled sample."""
     path, source = _manifest_path_and_source()
     data = json.loads(path.read_text())
     data["_source"] = source
     return data
 
 
-@lru_cache(maxsize=1)
-def _by_pair() -> dict[str, AdapterInfo]:
-    manifest = load_manifest()
+# Memo of the parsed catalog, keyed on the Hub snapshot it came from, so a
+# refresh is picked up without a restart and repeated reads stay cheap.
+_MEMO: dict = {"key": None, "by_pair": {}, "meta": {}}
+
+
+def _from_hub(snap: dict) -> dict[str, AdapterInfo]:
+    out: dict[str, AdapterInfo] = {}
+    for e in snap.get("entries", {}).values():
+        out[e["pair_id"]] = AdapterInfo(
+            pair_id=e["pair_id"],
+            source_model=e["source_model"],
+            target_model=e["target_model"],
+            in_dim=int(e["in_dim"]),
+            out_dim=int(e["out_dim"]),
+            architecture=e.get("architecture", "unknown"),
+            best_test_cos=float(e["best_test_cos"]),
+            source="hub",
+            files=e.get("files", {}),
+            repo_id=e.get("repo_id"),
+            revision=e.get("revision"),
+            best_epoch=e.get("best_epoch"),
+            opset=e.get("opset"),
+            converted_at=e.get("converted_at"),
+        )
+    return out
+
+
+def _from_manifest(manifest: dict) -> dict[str, AdapterInfo]:
+    s = get_settings()
     source = manifest.get("_source", "bundled")
     out: dict[str, AdapterInfo] = {}
     for p in manifest.get("pairs", []):
@@ -90,24 +120,77 @@ def _by_pair() -> dict[str, AdapterInfo]:
             best_test_cos=float(p["best_test_cos"]),
             source=source,
             files=p.get("files", {}),
+            repo_id=f"{s.hf_namespace}/{s.hf_repo_prefix}{p['pair_id']}",
+            best_epoch=p.get("best_epoch"),
+            opset=manifest.get("onnx_opset"),
         )
     return out
 
 
-def _installed_ids() -> set[str]:
+def _load() -> tuple[dict[str, AdapterInfo], dict]:
+    from services import hub_catalog
+
+    snap = hub_catalog.snapshot()
+    if snap and snap.get("entries"):
+        key = ("hub", snap.get("fetched_at"), snap.get("stale"))
+        if _MEMO["key"] != key:
+            _MEMO.update(key=key, by_pair=_from_hub(snap), meta={
+                "source": "hub",
+                "fetched_at": snap.get("fetched_at"),
+                "stale": bool(snap.get("stale")),
+                "error": snap.get("error"),
+                "repo_count": snap.get("repo_count"),
+                "skipped": snap.get("errors", []),
+                "version": "hub",
+                "onnx_opset": next((e.get("opset") for e in snap["entries"].values()
+                                    if e.get("opset")), None),
+            })
+        return _MEMO["by_pair"], _MEMO["meta"]
+
+    manifest = load_manifest()
+    key = ("file", manifest.get("_source"))
+    if _MEMO["key"] != key:
+        _MEMO.update(key=key, by_pair=_from_manifest(manifest), meta={
+            "source": manifest.get("_source", "bundled"),
+            "fetched_at": None,
+            "stale": True,
+            "error": None,
+            "repo_count": None,
+            "skipped": [],
+            "version": manifest.get("version", "?"),
+            "onnx_opset": manifest.get("onnx_opset"),
+            "generated_at": manifest.get("generated_at"),
+        })
+    return _MEMO["by_pair"], _MEMO["meta"]
+
+
+def reset() -> None:
+    _MEMO.update(key=None, by_pair={}, meta={})
+
+
+def _by_pair() -> dict[str, AdapterInfo]:
+    return _load()[0]
+
+
+def _installed_rows() -> dict[str, str]:
     from core.registry import get_registry
 
     with get_registry().conn() as conn:
-        rows = conn.execute("SELECT pair_id FROM adapters_installed").fetchall()
-    return {r["pair_id"] for r in rows}
+        rows = conn.execute("SELECT pair_id, version FROM adapters_installed").fetchall()
+    return {r["pair_id"]: r["version"] for r in rows}
+
+
+def _installed_ids() -> set[str]:
+    return set(_installed_rows())
 
 
 def _with_installed(infos: list[AdapterInfo]) -> list[AdapterInfo]:
-    installed = _installed_ids()
+    installed = _installed_rows()
     out = []
     for a in infos:
         copy = AdapterInfo(**{**a.__dict__})
         copy.installed = a.pair_id in installed
+        copy.installed_revision = installed.get(a.pair_id)
         out.append(copy)
     return out
 
@@ -122,14 +205,18 @@ def manifest_entry(pair_id: str) -> AdapterInfo | None:
 
 
 def catalog_meta() -> dict:
-    m = load_manifest()
-    return {
-        "version": m.get("version", "?"),
-        "pair_count": m.get("pair_count", len(_by_pair())),
-        "onnx_opset": m.get("onnx_opset"),
-        "generated_at": m.get("generated_at"),
-        "source": m.get("_source", "bundled"),
-    }
+    by_pair, meta = _load()
+    return {**meta, "pair_count": len(by_pair)}
+
+
+def model_dim(key: str) -> int | None:
+    """Output dim of a model (adapter key), from the catalog, else the roster."""
+    for a in _by_pair().values():
+        if a.target_model == key:
+            return a.out_dim
+        if a.source_model == key:
+            return a.in_dim
+    return MODEL_ROSTER.get(key)
 
 
 def pair_id(source_key: str, target_key: str) -> str:

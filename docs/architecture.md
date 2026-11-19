@@ -93,7 +93,7 @@ Full detail: [`Adapters.md`](Adapters.md).
 
 ## Part 2 — the engine (`app/`)
 
-> **Status: real data (v0.2.1).** Real Qdrant and Weaviate connectors, real
+> **Status: real data (v0.2.2).** Real Qdrant and Weaviate connectors, real
 > OpenRouter embeddings and live pricing, and real ONNX adapters downloaded
 > on demand from the Hugging Face Hub. The mocks survive only as test doubles in
 > `app/tests/fakes.py`. Rationale for the earlier decisions is in
@@ -125,7 +125,8 @@ app/
 │   ├── providers.py        provider *accounts* (nickname + key ref); OpenRouter only for now
 │   ├── connections.py      Qdrant / Weaviate connections the user administers
 │   ├── progress.py         append-only progress.jsonl writer (rate-limited) + tail readers
-│   ├── catalog.py          manifest + installed state; MODEL_ALIASES exact id → adapter key
+│   ├── catalog.py          catalog (Hub → local export → bundled) + installed state;
+│   │                       MODEL_ALIASES exact id → adapter key
 │   ├── connectors/base.py  VectorStoreConnector Protocol (cursor-based) + VectorBatch
 │   └── adapters/onnx.py    OnnxAdapterRunner (onnxruntime, IO names from config.json)
 │
@@ -141,7 +142,8 @@ app/
 │   ├── migrator.py         serial runner; per-batch checkpoint; outage → PAUSED
 │   ├── job_control.py      the dock: pause / resume / stop / ×2 / ÷2 / delete;
 │   │                       batch_bounds(): min 2 vectors, max half the job's rows
-│   ├── adapter_store.py    selective HF download → sha256 check → atomic install
+│   ├── hub_catalog.py      live catalog from each HF repo's config.json (cached, incremental)
+│   ├── adapter_store.py    selective HF download pinned to revision → sha256 check → atomic install
 │   ├── drift.py            drift test (static corpus, footprints in the user's store)
 │   └── data_admin.py       Settings: export zip (no secrets) / merge import / scoped delete
 │
@@ -213,13 +215,25 @@ is idempotent because upserts reuse the source IDs.
 | API keys | **`data/secrets.json`** (0600, never exported); env var with the same ref wins |
 | Prices / model list | `data/pricing_cache.json` (6 h TTL, stale copy served offline) |
 | Adapters | `data/adapters/<pair_id>/` (model.onnx + config.json) |
+| Adapter catalog | `data/hub_catalog.json` (6 h TTL, per-repo revision; stale copy served offline) |
 
 ### Adapters, pricing, drift
 
-- **Adapters** are listed from the manifest and downloaded **only when selected**
-  (setup step 3, the Adapters page, or inline in the new-job modal) from
-  `QuerynAi/queryn-adapter-<pair_id>`. The sha256 is checked against the manifest
-  before an atomic rename. Runtime is `onnxruntime` only.
+- **Adapter catalog, live from the Hub** (`services/hub_catalog.py`): list the
+  `QuerynAi/queryn-adapter-*` repos (1 request, with each repo's commit sha), then read
+  every repo's `config.json` at that sha (pair, models, `io.input_dim/output_dim`,
+  architecture, `best_test_cos`, `files.model.onnx.sha256/bytes`, `provenance.converted_at`).
+  The result is cached in `data/hub_catalog.json` for 6 h and refreshed **incrementally**: only
+  repos whose sha changed are re-read (cold ≈ 3 s for 49 repos, warm ≈ 0.2 s, 0 downloads).
+  A broken `config.json` skips that repo and never breaks the catalog. When the Hub is unreachable,
+  the stale cache is served; with no cache at all, the fallback is the local export, then the
+  bundled `manifest.sample.json`. `QUERYN_OFFLINE=1` never calls the Hub. The startup
+  lifespan warms the cache in the background.
+- **Adapters** are downloaded **only when selected** (setup step 3, the Adapters page,
+  or inline in the new-job modal), **pinned to the catalog's revision**. The `model.onnx`
+  sha256 must match both the catalog entry and the downloaded `config.json`, then the
+  install is an atomic rename. The installed revision is recorded, so the page shows
+  **update available** when the Hub moves ahead. Runtime is `onnxruntime` only.
 - **Pricing** comes from OpenRouter. `/api/v1/models` lists chat models only; embedding
   models and their prices are at `/api/v1/embeddings/models`, and the engine merges both.
   The estimator samples up to 200 payloads from the source collection to measure tokens per row.

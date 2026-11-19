@@ -23,3 +23,5 @@ app/data/pricing_cache.json
 
 # local working notes / tutorials
 temp/
+app/data/hub_catalog.json
+app/data/.hf_cache/

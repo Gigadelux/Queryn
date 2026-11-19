@@ -12,6 +12,7 @@ no connections) the dashboard sends you to /setup.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ from core import __version__
 from core.config import get_settings
 from core.registry import get_registry
 from endpoints.v1.router import api_router
+from services import hub_catalog
 from services.migrator import Migrator
 
 log = logging.getLogger("queryn")
@@ -44,6 +46,9 @@ async def lifespan(app: FastAPI):
 
     migrator = Migrator(registry=registry, settings=settings)
     migrator.start()
+    # Warm the live adapter catalog from the HF Hub in the background, so the
+    # first Adapters page load doesn't wait on ~50 config.json downloads.
+    warmup = asyncio.create_task(asyncio.to_thread(hub_catalog.warm), name="hub-catalog-warmup")
     app.state.settings = settings
     app.state.registry = registry
     app.state.migrator = migrator
@@ -51,6 +56,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        warmup.cancel()
         await migrator.stop()
 
 

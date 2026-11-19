@@ -35,7 +35,7 @@ def estimate_from_sample(
     s = get_settings()
     adapter = catalog.pick_adapter_by_ids(source_model, target_model)
     out_dim = adapter.out_dim if adapter else (
-        catalog.MODEL_ROSTER.get(catalog.adapter_key(target_model) or "", 0) or 0)
+        catalog.model_dim(catalog.adapter_key(target_model) or "") or 0)
     in_dim = in_dim or (adapter.in_dim if adapter else 0)
 
     tokens_per_row = (pricing.estimate_tokens(sample_texts) / len(sample_texts)

@@ -1,6 +1,6 @@
 [project]
 name = "queryn-serve"
-version = "0.2.1"
+version = "0.2.2"
 description = "Queryn migration engine — FastAPI dashboard + serial job runner"
 requires-python = ">=3.12,<3.14"
 dependencies = [

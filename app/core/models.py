@@ -78,6 +78,18 @@ class AdapterInfo:
     source: str = "bundled"         # "hub" | "local" | "bundled"
     installed: bool = False
     files: dict = field(default_factory=dict)   # name -> {sha256, bytes}
+    repo_id: str | None = None      # e.g. "QuerynAi/queryn-adapter-ada-002_to_bge-m3"
+    revision: str | None = None     # Hub commit sha the entry was read from
+    best_epoch: int | None = None
+    opset: int | None = None
+    converted_at: str | None = None
+    installed_revision: str | None = None
+
+    @property
+    def update_available(self) -> bool:
+        """Installed from an older Hub commit than the one the catalog lists."""
+        return bool(self.installed and self.revision and self.installed_revision
+                    and self.installed_revision != self.revision)
 
 
 @dataclass

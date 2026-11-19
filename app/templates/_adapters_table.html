@@ -8,21 +8,26 @@
   {% for a in adapters %}
   <tr class="{{ 'row-installed' if a.installed }}"
       data-q="{{ (a.pair_id ~ ' ' ~ a.source ~ ' ' ~ a.target ~ ' ' ~ (a.source_id or '') ~ ' ' ~ (a.target_id or '') ~ ' ' ~ a.arch) | lower }}"
-      data-installed="{{ '1' if a.installed else '0' }}" x-show="visible($el)">
+      data-installed="{{ '1' if a.installed and not a.has_update else '0' }}" x-show="visible($el)">
     <td class="check-cell">
-      {% if not a.installed %}
-      <input type="checkbox" name="pair_id" value="{{ a.pair_id }}" aria-label="Download {{ a.pair_id }}">
+      {% if not a.installed or a.has_update %}
+      <input type="checkbox" name="pair_id" value="{{ a.pair_id }}"
+             aria-label="{{ 'Update' if a.has_update else 'Download' }} {{ a.pair_id }}">
       {% endif %}
     </td>
     <td class="mono" title="{{ a.source_id or 'local model' }}">{{ a.source }}</td>
     <td class="mono" title="{{ a.target_id or 'local model' }}">{{ a.target }}</td>
     <td class="num mono faint">{{ a.in_dim }}&rarr;{{ a.out_dim }}</td>
-    <td><span class="badge badge-arch-{{ a.arch }}">{{ a.arch }}</span></td>
+    <td title="{% if a.converted_at %}converted {{ a.converted_at | date }}{% endif %}{% if a.revision %} · revision {{ a.revision }}{% endif %}"><span class="badge badge-arch-{{ a.arch }}">{{ a.arch }}</span></td>
     <td><div class="minibar band-{{ a.band }}"><span style="width: {{ a.cos_pct }}%"></span></div></td>
     <td class="num mono">{{ a.cos }}</td>
     <td class="num mono faint">{{ a.size }}</td>
     <td class="num nowrap">
-      {% if a.installed %}
+      {% if a.installed and a.has_update %}
+        <span class="badge badge-paused" title="A newer revision ({{ a.revision }}) is on Hugging Face. Tick it and download to update.">update available</span>
+        <button type="button" class="link-btn danger" hx-post="/adapters/{{ a.pair_id }}/remove"
+                hx-target="#adapters-body" hx-swap="outerHTML">Remove</button>
+      {% elif a.installed %}
         <span class="badge badge-done">downloaded</span>
         <button type="button" class="link-btn danger" hx-post="/adapters/{{ a.pair_id }}/remove"
                 hx-target="#adapters-body" hx-swap="outerHTML">Remove</button>

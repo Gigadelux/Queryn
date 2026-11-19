@@ -53,8 +53,10 @@ templates.env.globals["asset"] = asset
 def _parse_ts(value):
     from datetime import datetime, timezone
 
-    if not value:
+    if value is None or value == "":
         return None
+    if isinstance(value, (int, float)):          # epoch seconds (e.g. cache fetched_at)
+        return datetime.fromtimestamp(value, tz=timezone.utc)
     try:
         dt = datetime.fromisoformat(str(value))
     except ValueError:

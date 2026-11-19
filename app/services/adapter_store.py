@@ -4,7 +4,8 @@ Each directed pair is its own public repo, `QuerynAi/queryn-adapter-<pair_id>`,
 holding `model.onnx` + `config.json` (+ `model.safetensors`, which the runtime
 doesn't need and we don't fetch). Install is:
 
-    hf_hub_download → data/adapters/.tmp-<pair>/   (sha256 checked vs manifest)
+    hf_hub_download → data/adapters/.tmp-<pair>/   (pinned to the catalog's revision;
+                                                 sha256 checked vs catalog + config.json)
     os.replace       → data/adapters/<pair>/         (atomic: never half-installed)
     INSERT           → adapters_installed
 
@@ -14,6 +15,7 @@ A failed checksum or download leaves nothing behind.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 from collections.abc import Callable
@@ -52,14 +54,19 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _hf_fetch(repo: str, filename: str, dest_dir: Path) -> Path:
+def _hf_fetch(repo: str, filename: str, dest_dir: Path, revision: str | None = None) -> Path:
     from huggingface_hub import hf_hub_download
 
-    return Path(hf_hub_download(repo_id=repo, filename=filename, local_dir=str(dest_dir)))
+    return Path(hf_hub_download(repo_id=repo, filename=filename, local_dir=str(dest_dir),
+                                revision=revision))
 
 
-def install(pair_id: str, *, fetch: Callable[[str, str, Path], Path] | None = None
-            ) -> InstallResult:
+def install(pair_id: str, *, fetch: Callable[..., Path] | None = None) -> InstallResult:
+    """Install one pair at exactly the Hub revision the catalog was read from.
+
+    The model.onnx checksum must match both the catalog entry and the `files`
+    block of the config.json downloaded alongside it, so the weights, their
+    checksum and the catalog all describe the same commit."""
     info = catalog.manifest_entry(pair_id)
     if info is None:
         return InstallResult(pair_id, False, "unknown adapter pair")
@@ -69,17 +76,27 @@ def install(pair_id: str, *, fetch: Callable[[str, str, Path], Path] | None = No
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     fetch = fetch or _hf_fetch
+    repo = info.repo_id or repo_id(pair_id)
     try:
         for name in _FILES:
-            got = fetch(repo_id(pair_id), name, tmp)
+            got = fetch(repo, name, tmp, info.revision) if info.revision else fetch(repo, name, tmp)
             if got.resolve() != (tmp / name).resolve():
                 shutil.copyfile(got, tmp / name)
-        expected = (info.files.get("model.onnx") or {}).get("sha256")
         actual = _sha256(tmp / "model.onnx")
+        expected = (info.files.get("model.onnx") or {}).get("sha256")
         if expected and actual != expected:
             raise AdapterDownloadError(
-                f"checksum mismatch for {pair_id}/model.onnx (expected {expected[:12]}…, "
-                f"got {actual[:12]}…)")
+                f"checksum mismatch for {pair_id}/model.onnx (catalog expects "
+                f"{expected[:12]}…, got {actual[:12]}…). Refresh the catalog and retry.")
+        try:
+            shipped = json.loads((tmp / "config.json").read_text())
+        except (OSError, ValueError) as exc:
+            raise AdapterDownloadError(f"{pair_id}: config.json is unreadable") from exc
+        shipped_sha = ((shipped.get("files") or {}).get("model.onnx") or {}).get("sha256")
+        if shipped_sha and shipped_sha != actual:
+            raise AdapterDownloadError(
+                f"{pair_id}: model.onnx doesn't match its own config.json "
+                f"({shipped_sha[:12]}… vs {actual[:12]}…)")
         # drop HF's local-dir metadata cache, keep only the two runtime files
         shutil.rmtree(tmp / ".cache", ignore_errors=True)
         if final.exists():
@@ -93,8 +110,8 @@ def install(pair_id: str, *, fetch: Callable[[str, str, Path], Path] | None = No
         conn.execute(
             "INSERT OR REPLACE INTO adapters_installed (pair_id, version, sha256, path, "
             "installed_at) VALUES (?,?,?,?,?)",
-            (pair_id, catalog.catalog_meta()["version"], actual, str(final),
-             utcnow().isoformat()),
+            (pair_id, info.revision or catalog.catalog_meta().get("version", "?"), actual,
+             str(final), utcnow().isoformat()),
         )
     return InstallResult(pair_id, True, "installed")
 

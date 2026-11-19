@@ -13,18 +13,27 @@ FIXTURES = Path(__file__).parent / "data"
 
 
 @pytest.fixture(autouse=True)
-def data_dir(tmp_path, monkeypatch):
+def data_dir(tmp_path, monkeypatch, request):
     monkeypatch.setenv("QUERYN_DATA_DIR", str(tmp_path / "data"))
-    from core import config, registry
-    from services import pricing
+    # No test touches the HF Hub; only test_hub_catalog.py opts back in (with fakes).
+    if not request.node.module.__name__.endswith("test_hub_catalog"):
+        monkeypatch.setenv("QUERYN_OFFLINE", "1")
+    else:
+        monkeypatch.delenv("QUERYN_OFFLINE", raising=False)
+    from core import catalog, config, registry
+    from services import hub_catalog, pricing
     from services.connectors import translate_conn
 
     config.get_settings.cache_clear()
     registry.get_registry.cache_clear()
     pricing.reset_memo()
+    hub_catalog.reset_memo()
+    catalog.reset()
     translate_conn.clear_backends()
     translate_conn.clear_embedders()
     yield tmp_path / "data"
+    hub_catalog.reset_memo()
+    catalog.reset()
     translate_conn.clear_backends()
     translate_conn.clear_embedders()
     pricing.reset_memo()
